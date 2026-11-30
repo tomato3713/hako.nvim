@@ -37,8 +37,14 @@ end
 
 ---@param dir string
 ---@param rev string SHA / タグ / ブランチ
-M.checkout = function(dir, rev)
-	M.run({ 'git', '-C', dir, 'checkout', rev })
+---@param branch? string 指定時は -B でブランチに載せたままチェックアウトする。
+--- SHA への直接 checkout は detached HEAD になり、:HakoLock が branch を記録できなくなるため
+M.checkout = function(dir, rev, branch)
+	if branch then
+		M.run({ 'git', '-C', dir, 'checkout', '-B', branch, rev })
+	else
+		M.run({ 'git', '-C', dir, 'checkout', rev })
+	end
 end
 
 ---@param dir string

@@ -103,7 +103,7 @@ local install_one = function(p, locked)
 	local entry = locked and lock.entry_for(p, locked) or nil
 	local rev = p.rev or (entry and entry.sha or nil)
 	if rev then
-		git.checkout(p.dir, rev)
+		git.checkout(p.dir, rev, entry and entry.branch or nil)
 	end
 	-- 起動後の :HakoInstall ならすぐ rtp に載せる。起動中は VimEnter 後にまとめて載る
 	if vim.v.vim_did_enter == 1 then
@@ -159,8 +159,16 @@ local write_lockfile = function()
 		if p.url and not p.broken and loader.is_installed(p) then
 			local ok, head = pcall(git.head, p.dir)
 			if ok and head then
+				local branch = head.branch ~= 'HEAD' and head.branch or nil
+				if not branch then
+					-- restore などで detached HEAD になっている。Renovate の比較先を
+					-- 失わないよう、前回の lockfile に記録があればブランチを引き継ぐ
+					local prev = lock.read()
+					local prev_entry = prev and lock.entry_for(p, prev) or nil
+					branch = prev_entry and prev_entry.branch or nil
+				end
 				entries[store.url_to_relpath(p.url)] = {
-					branch = head.branch ~= 'HEAD' and head.branch or nil,
+					branch = branch,
 					sha = head.full or head.sha,
 				}
 			else
@@ -294,9 +302,15 @@ M.restore = function(names)
 		else
 			local ok, err = pcall(function()
 				local entry = lock.entry_for(p, locked)
-				if entry and git.head_sha(p.dir) ~= entry.sha then
+				if not entry then
+					return
+				end
+				local head = git.head(p.dir)
+				-- SHA が違うか detached HEAD (rev 固定チェックアウトの後など) なら合わせ直す
+				local current = head and (head.full or head.sha) or nil
+				if current ~= entry.sha or (head and head.branch == 'HEAD') then
 					git.fetch(p.dir)
-					git.checkout(p.dir, entry.sha)
+					git.checkout(p.dir, entry.sha, entry.branch)
 					M.run_build(p)
 					loader.ensure_helptags(p)
 				end

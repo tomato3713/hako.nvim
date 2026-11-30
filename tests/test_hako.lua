@@ -367,6 +367,13 @@ local child_lock_sha = function(name)
 	)
 end
 
+--- 子プロセス内で lockfile に記録された branch を取る
+local child_lock_branch = function(name)
+	return child.lua_get(
+		([[((function() local p = require('hako.registry').get(%q); local e = require('hako.lock').entry_for(p, require('hako.lock').read()); return e and e.branch or nil end)())]]):format(name)
+	)
+end
+
 T_child['lock'] = MiniTest.new_set()
 
 T_child['lock']['update は最新に進み lockfile も更新する。! では書き換えない'] = function()
@@ -399,9 +406,25 @@ T_child['lock']['restore は lockfile のバージョンに戻す'] = function()
 	eq(child_head('gitfix'), sha2)
 	-- lockfile を古いバージョンに戻して restore すると、プラグインも戻る (ロールバック)
 	child.lua(('_G.sha1 = %q'):format(fx.sha1))
-	child.lua([[require('hako.lock').write({ gitfix = _G.sha1 })]])
+	child.lua([[local p = require('hako.registry').get('gitfix'); require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { branch = 'main', sha = _G.sha1 } })]])
 	child.cmd('HakoRestore')
 	eq(child_head('gitfix'), fx.sha1)
+	-- restore 後も detached HEAD にならず、lockfile の branch に載ったまま
+	eq(child.lua_get([[require('hako.git').head(require('hako.registry').get('gitfix').dir).branch]]), 'main')
+end
+
+T_child['lock']['lock は detached HEAD でも前回の branch を引き継ぐ'] = function()
+	local fx = ensure_git_fixture()
+	child.lua(('_G.lockfile = %q'):format(vim.fn.tempname() .. '/lock.json'))
+	child.lua(('_G.url = %q'):format('file://' .. fx.origin))
+	child_setup('{ { url = _G.url, name = "gitfix" } }', 'lockfile = _G.lockfile')
+	child.cmd('HakoLock')
+	-- restore 相当の SHA への直接 checkout で detached にする
+	child.lua(([[require('hako.git').checkout(require('hako.registry').get('gitfix').dir, '%s')]]):format(fx.sha1))
+	eq(child.lua_get([[require('hako.git').head(require('hako.registry').get('gitfix').dir).branch]]), 'HEAD')
+	child.cmd('HakoLock')
+	eq(child_lock_branch('gitfix'), 'main')
+	eq(child_lock_sha('gitfix'), fx.sha1)
 end
 
 T_child['lock']['lockfile があれば install もそのバージョンに入る'] = function()
