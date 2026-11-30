@@ -1,0 +1,165 @@
+*hako.txt*	自作プラグインマネージャー (hako)
+
+自作の Neovim プラグインマネージャー。Windows / macOS / Linux で動作する。
+
+==============================================================================
+概要								*hako*
+
+特徴:
+- プラグインはフル URL かローカルパスで指定する (|hako-spec|)
+- cmd / ft / event / keys / source による遅延ロード (|hako-lazy|)
+- インストールするバージョンを SHA・タグ・ブランチで固定できる
+- lockfile でバージョンを固定し、別マシンでも再現できる (|hako-lock|)
+- 読み込み状態の一覧表示 (:HakoStatus) と個別再読み込み (:HakoReload)
+- 未読み込みのプラグインも含め、全プラグインのヘルプを :h で読める (|hako-help|)
+
+インストール先は `stdpath('data')/hako/<host>/<owner>/<repo>`。
+ローカルパス指定のプラグインはそのパスをそのまま使う (クローンしない)。
+
+依存: git
+
+==============================================================================
+セットアップ							*hako-setup*
+
+>lua
+	require('hako').setup({
+	  -- spec モジュール名のリスト。省略時は lua/spec/*.lua を
+	  -- ファイル名順に読む
+	  spec = { 'spec.colorscheme', 'spec.editor' },
+	})
+<
+プラグインの定義は `lua/spec/*.lua` に書く (|hako-spec|)。
+
+起動の流れ:
+1. spec を読み込み、名前重複や依存の欠落を検査する
+2. 未インストールの URL プラグインをクローンする (初回のみ)
+3. 全プラグインの `add` フックを実行する
+4. 遅延指定のないプラグインを runtimepath に加える
+   (plugin/ 以下は起動時の runtime スキャンで読まれる)
+5. 遅延指定のあるプラグインのトリガーを登録する
+6. 起動が終わったら (VimEnter) 遅延プラグインも runtimepath に加える。
+   plugin/ は読まれないので遅延のまま、ヘルプが読める (|hako-help|)
+
+動作確認は `:checkhealth hako` でできる。
+
+==============================================================================
+spec の書き方							*hako-spec*
+
+`lua/spec/*.lua` は spec のリストを return する。
+1 プラグインは文字列 shorthand かテーブルで書く。
+
+>lua
+	return {
+	  -- shorthand: URL はクローン、それ以外はローカルパス
+	  'https://github.com/nvim-lua/plenary.nvim',
+
+	  {
+	    'https://github.com/tyru/capture.vim',  -- url か path。1 番目に書ける
+	    name = 'capture.vim',                   -- 名前。省略時は URL 末尾
+	    rev = 'v1.0',                           -- SHA / タグ / ブランチで固定
+	    depends = { 'plenary.nvim' },           -- 先に読むプラグイン
+	    lazy = {                                -- 1 つでも指定すると遅延ロード
+	      cmd = { 'Capture' },                  -- コマンド実行時
+	      ft = { 'csv' },                       -- filetype 設定時
+	      event = { 'InsertEnter' },            -- イベント発生時
+	      keys = { 'ga', { 'gz', mode = 'x' } },-- キー入力時
+	      source = { 'vim-vsnip' },             -- 指定プラグインを読む直前
+	    },
+	    add = function() end,   -- 起動時に一度だけ実行 (キーマップなど)
+	    conf = function() end,  -- プラグイン読み込み直後に実行 (setup など)
+	    build = 'TSUpdate',     -- install/update 後に実行。関数も可
+	  },
+	}
+<
+`add` はプラグインが読み込まれる前でも動く global な設定 (キーマップなど) を
+書く場所。`conf` は `require('...').setup()` を書く場所。
+
+遅延プラグインの `conf` は plugin/ 読み込み後、eager プラグインのそれは
+起動時 (plugin/ 読み込み前) に走る。`conf` からは lua モジュールだけを
+require するのが安全。
+
+==============================================================================
+コマンド							*hako-commands*
+
+:HakoStatus [name]	読み込み状態の一覧を開く。name を渡すと詳細を表示
+:HakoLoad {name}		遅延プラグインを読み込む
+:HakoReload {name}	プラグインを読み込み直す。plugin/ の再読み込み、
+			lua の require キャッシュ解除、現在のバッファへの
+			ftplugin 適用し直しを行う
+:HakoInstall [names...]	未インストールのプラグインをクローンする。
+			lockfile に記録があればその SHA、なければ最新
+:HakoUpdate [--no-lockfile-update] [names...]
+			プラグインを最新に更新し、lockfile を書き直す。
+			--no-lockfile-update では lockfile を書き換えない
+:HakoRestore [names...]	インストール済みプラグインを lockfile の
+			バージョンに揃える (|hako-lock|)
+:HakoLock			インストール済みプラグインのバージョンを
+			lockfile に書き出す (|hako-lock|)
+:HakoClean[!]		spec に無いクローン済みプラグインを列挙する。
+			! で削除
+
+コマンド名の補完にはプラグイン名が使える。
+
+==============================================================================
+ヘルプ							*hako-help*
+
+インストール済みの全プラグインは、読み込んでいなくても `:h` でヘルプを
+読める。起動完了時に未読み込みプラグインのディレクトリを runtimepath に
+加え、doc/tags が無い・古いものは自動生成するためである。
+
+	:h hako		このヘルプ
+	:h gitsigns.txt	プラグインのヘルプの例
+
+タグ名はプラグイン名で始まることが多い。分からないときは `:h` の補完
+(wildmenu) で探せる。
+
+==============================================================================
+遅延ロード							*hako-lazy*
+
+`lazy` に指定があるプラグインは、トリガーが発火したときに読み込まれる。
+- `cmd`: ダミーのコマンドを登録し、初回実行時にプラグインを読んでから
+  本物のコマンドへ引数ごと渡し直す
+- `ft`: FileType 発火時に読み込み、トリガーとなったバッファへ
+  FileType autocmd を再適用する
+- `event`, `keys`: 発火時に読み込み、keys は元のキーを再生する
+- `source`: 指定プラグインが読み込まれる直前に読む (dein の on_source 相当)
+
+`depends` は読み込む直前に再帰的に解決される。
+
+読み込みのきっかけと所要時間は :HakoStatus の一覧に表示される。
+ヘルプは遅延プラグインでも読み込み前から使える (|hako-help|)。
+
+==============================================================================
+バージョン固定						*hako-rev*
+
+`rev` に SHA・タグ・ブランチを書くと、クローン後にそのバージョンへ
+チェックアウトする。:HakoUpdate は rev 固定のプラグインをその rev の
+最新まで追従させ、SHA 固定なら動かさない。
+
+==============================================================================
+lockfile							*hako-lock*
+
+:HakoLock で、インストール済みプラグインの現在のバージョン (SHA) を
+`stdpath('config')/hako-lock.json` に書き出す。dotfiles に入れてコミット
+しておけば、別マシンでも同じバージョンを再現できる。
+
+lockfile の読み書きのタイミング:
+- インストール (:HakoInstall) は spec の rev が無いプラグインを、lockfile
+  に記録があればその SHA で入れる。なければ最新になる
+- :HakoUpdate は最新に更新した後、lockfile を書き直す
+- :HakoUpdate --no-lockfile-update は lockfile を書き換えない (試してみたい
+  とき)。駄目なら :HakoRestore で戻り、良ければ :HakoLock で固定する
+- :HakoRestore はインストール済みプラグインを lockfile のバージョンに
+  戻す。別マシンで dotfiles を pull した後や、更新の取り消しに使う
+- spec の rev があるプラグインは rev を優先する (lock で動かさない)
+- spec.rev を SHA 固定しているとき、lockfile の記録と食い違っていれば
+  起動時と :checkhealth hako で警告する (:HakoLock で lockfile を更新する)
+
+日々の流れの例:
+- 普段のマシン: :HakoUpdate → 動作確認 → dotfiles をコミット
+- 別のマシン: dotfiles を pull → :HakoRestore (lockfile に揃う)
+
+置き場所は setup({ lockfile = ... }) で変えられる。
+
+==============================================================================
+vim:tw=78:ts=8:noet:ft=help:norl:

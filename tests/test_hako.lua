@@ -1,0 +1,443 @@
+-- hako (自作プラグインマネージャー) のテスト
+-- 実行: nvim/ で `make test`
+local spec_mod = require('hako.spec')
+local store = require('hako.store')
+local git = require('hako.git')
+local registry = require('hako.registry')
+local lock = require('hako.lock')
+
+local eq = MiniTest.expect.equality
+
+local T = MiniTest.new_set()
+
+-- ---- 純粋な関数のテスト ----
+T['store'] = MiniTest.new_set()
+
+T['store']['URL を保存先の相対パスにする'] = function()
+	eq(store.url_to_relpath('https://github.com/nvim-treesitter/nvim-treesitter'), 'github.com/nvim-treesitter/nvim-treesitter')
+	eq(store.url_to_relpath('https://github.com/uga-rosa/utf8.nvim.git'), 'github.com/uga-rosa/utf8.nvim')
+	eq(store.url_to_relpath('git@github.com:owner/repo.git'), 'github.com/owner/repo')
+end
+
+T['store']['末尾からプラグイン名を取り出す'] = function()
+	eq(store.plugin_name('https://github.com/uga-rosa/utf8.nvim'), 'utf8.nvim')
+	eq(store.plugin_name('~/src/vim/my-plugin/'), 'my-plugin')
+end
+
+T['git'] = MiniTest.new_set()
+
+T['git']['is_sha は 16 進文字列だけを SHA とみなす'] = function()
+	eq(git.is_sha('abc123'), true)
+	eq(git.is_sha('0123456789abcdef0123456789abcdef01234567'), true)
+	eq(git.is_sha('main'), false)
+	eq(git.is_sha('v1.0'), false)
+end
+
+T['spec'] = MiniTest.new_set()
+
+T['spec']['URL の shorthand は url になる'] = function()
+	local p = spec_mod.normalize('https://github.com/uga-rosa/utf8.nvim')
+	eq(p.url, 'https://github.com/uga-rosa/utf8.nvim')
+	eq(p.name, 'utf8.nvim')
+	eq(p.is_lazy, false)
+end
+
+T['spec']['URL 以外の shorthand はローカルパスになる'] = function()
+	local p = spec_mod.normalize('~/src/my-plugin')
+	eq(p.path, '~/src/my-plugin')
+	eq(p.name, 'my-plugin')
+end
+
+T['spec']['lazy に文字列を渡すと event になる'] = function()
+	local p = spec_mod.normalize({ 'https://github.com/x/y', lazy = 'InsertEnter' })
+	eq(p.lazy.event, { 'InsertEnter' })
+	eq(p.is_lazy, true)
+end
+
+T['spec']['url と path の同時指定はエラー'] = function()
+	local ok, err = pcall(spec_mod.normalize, { url = 'https://x/y', path = '~/y' })
+	eq(ok, false)
+	eq(err:find('url と path は同時に指定', 1, true) ~= nil, true)
+end
+
+T['spec']['url も path も無い spec はエラー'] = function()
+	local ok, err = pcall(spec_mod.normalize, { lazy = { cmd = 'X' } })
+	eq(ok, false)
+	eq(err:find('url か path のどちらかは必須', 1, true) ~= nil, true)
+end
+
+T['spec.collect_specs'] = MiniTest.new_set()
+
+T['spec.collect_specs']['spec のリストを展開する'] = function()
+	local out = {}
+	spec_mod.collect_specs({ { 'https://a/one' }, { 'https://a/two' } }, out)
+	eq(#out, 2)
+	eq(out[1][1], 'https://a/one')
+end
+
+T['spec.collect_specs']['1 プラグインのテーブルを直接受け付ける'] = function()
+	local out = {}
+	spec_mod.collect_specs({ url = 'https://a/one' }, out)
+	eq(#out, 1)
+end
+
+T['spec.collect_specs']['shorthand とフィールドを併せたテーブルは 1 プラグイン'] = function()
+	local out = {}
+	spec_mod.collect_specs({ { 'https://a/one', lazy = { cmd = 'X' } } }, out)
+	eq(#out, 1)
+	-- collect_specs は正規化しないので lazy.cmd は生の値のまま
+	eq(out[1].lazy.cmd, 'X')
+end
+
+T['registry'] = MiniTest.new_set({
+	hooks = {
+		pre_case = function()
+			registry.clear()
+		end,
+	},
+})
+
+T['registry']['重複名は登録できない'] = function()
+	local ok1, _ = registry.add(spec_mod.normalize('https://github.com/a/one'))
+	local ok2, err2 = registry.add(spec_mod.normalize({ url = 'https://b/one', name = 'one' }))
+	eq(ok1, true)
+	eq(ok2, false)
+	eq(err2:find('重複', 1, true) ~= nil, true)
+end
+
+T['registry']['lazy.source の逆引きを作る'] = function()
+	registry.add(spec_mod.normalize({ url = 'https://a/vsnip', lazy = { event = 'InsertEnter' } }))
+	registry.add(spec_mod.normalize({ url = 'https://a/snippets', lazy = { source = 'vsnip' } }))
+	eq(registry.link_sources(), nil)
+	eq(registry.get('vsnip').loaded_by, { 'snippets' })
+end
+
+T['lock'] = MiniTest.new_set({
+	hooks = {
+		pre_case = function()
+			lock.init(vim.fn.tempname() .. '/lock.json')
+		end,
+	},
+})
+
+T['lock']['書いた内容を読み戻せる'] = function()
+	lock.write({ b = '2222', a = '1111' })
+	eq(lock.read(), { b = '2222', a = '1111' })
+end
+
+T['lock']['ファイルが無ければ nil を返す'] = function()
+	eq(lock.read(), nil)
+end
+
+T['lock']['spec.rev (SHA) と lockfile の食い違いを検出する'] = function()
+	lock.write({ gitfix = 'deadbeef' })
+	local p_sha = spec_mod.normalize({ url = 'https://a/gitfix', name = 'gitfix', rev = '1234567890abcdef1234567890abcdef12345678' })
+	local warns = lock.check_conflicts({ p_sha })
+	eq(#warns, 1)
+	eq(warns[1]:find('gitfix', 1, true) ~= nil, true)
+	-- 一致していれば警告なし (大文字小文字は問わない)
+	lock.write({ gitfix = '1234567890ABCDEF1234567890ABCDEF12345678' })
+	eq(#lock.check_conflicts({ p_sha }), 0)
+	-- ブランチ固定は移動する前提なので対象外
+	lock.write({ gitfix = 'deadbeef' })
+	local p_branch = spec_mod.normalize({ url = 'https://a/gitfix', name = 'gitfix', rev = 'main' })
+	eq(#lock.check_conflicts({ p_branch }), 0)
+	-- lockfile に記録がなければ対象外
+	eq(#lock.check_conflicts({ spec_mod.normalize({ url = 'https://a/other', name = 'other', rev = '1234567890abcdef1234567890abcdef12345678' }) }), 0)
+end
+
+-- ---- 統合テスト (子プロセス) ----
+local child = MiniTest.new_child_neovim()
+
+-- ダミープラグインを作る。plugin/ は読み込み回数を数え、lua/ は require キャッシュの確認に使う
+local fixture_dir = nil
+local ensure_fixture = function()
+	if fixture_dir then
+		return fixture_dir
+	end
+	local dir = vim.fn.tempname() .. '-hako-fixture'
+	vim.fn.mkdir(dir .. '/plugin', 'p')
+	vim.fn.mkdir(dir .. '/lua', 'p')
+	vim.fn.mkdir(dir .. '/doc', 'p')
+	vim.fn.writefile({
+		'_G.PM_FIX_LOADED = (_G.PM_FIX_LOADED or 0) + 1',
+		"vim.api.nvim_create_user_command('HakoFixtureHello', function() vim.g.PM_FIX_HELLO = (vim.g.PM_FIX_HELLO or 0) + 1 end, { force = true })",
+	}, dir .. '/plugin/fixture.lua')
+	vim.fn.writefile({ 'return { n = 1 }' }, dir .. '/lua/fixturemod.lua')
+	vim.fn.writefile({ '*fixture-plugin*', '', 'hako のテスト用のダミープラグイン。' }, dir .. '/doc/fixture.txt')
+	fixture_dir = vim.uv.fs_realpath(dir)
+	return fixture_dir
+end
+
+local T_child = MiniTest.new_set({
+	hooks = {
+		pre_case = function()
+			child.restart({ '--noplugin', '-u', 'tests/minimal_init.lua' })
+		end,
+		post_once = child.stop,
+	},
+})
+
+-- spec={} を渡すのは、lua/spec/*.lua の本物の定義を読ませないため。
+-- extra_opts は setup に渡す追加オプション (lockfile など)
+local child_setup = function(plugins_code, extra_opts)
+	local extra = extra_opts and (', ' .. extra_opts) or ''
+	child.lua('_G.pm_base = vim.fn.tempname()')
+	child.lua(('_G.fixture = %q'):format(ensure_fixture()))
+	child.lua('_G.hako = require("hako")')
+	child.lua(('_G.hako.setup({ base = _G.pm_base, spec = {}, plugins = %s%s })'):format(plugins_code, extra))
+end
+
+local fix_loaded = function()
+	return child.lua_get([[type(_G.PM_FIX_LOADED) == 'number' and _G.PM_FIX_LOADED or -1]])
+end
+
+local fixture_name = function()
+	return vim.fs.basename(ensure_fixture())
+end
+
+-- lockfile テスト用の git リポジトリ。file:// 経由でクローンさせるのでネットワーク不要
+local git_fixture = nil
+local ensure_git_fixture = function()
+	if git_fixture then
+		return git_fixture
+	end
+	local origin = vim.fn.tempname() .. '-hako-origin'
+	local run = function(args)
+		local out = vim.fn.system(args)
+		if vim.v.shell_error ~= 0 then
+			error('git failed: ' .. table.concat(args, ' ') .. '\n' .. out)
+		end
+		return out
+	end
+	local counter = 0
+	local commit = function(message)
+		counter = counter + 1
+		-- 同じ内容のコミットは nothing to commit で失敗するため、毎回変える
+		vim.fn.writefile({ message .. ' ' .. counter }, origin .. '/file.txt')
+		run({ 'git', '-C', origin, 'add', '.' })
+		run({ 'git', '-C', origin, '-c', 'user.email=hako@test', '-c', 'user.name=hako', '-c', 'commit.gpgsign=false', 'commit', '-m', message })
+		return vim.trim(run({ 'git', '-C', origin, 'rev-parse', 'HEAD' }))
+	end
+	run({ 'git', 'init', origin })
+	run({ 'git', '-C', origin, 'checkout', '-b', 'main' })
+	-- file:// 越しでも --filter=blob:none のクローンが失敗しないようにする
+	run({ 'git', '-C', origin, 'config', 'uploadpack.allowfilter', 'true' })
+	run({ 'git', '-C', origin, 'config', 'uploadpack.allowanysha1inwant', 'true' })
+	local sha1 = commit('v1')
+	git_fixture = { origin = origin, sha1 = sha1, commit = commit }
+	return git_fixture
+end
+
+--- 子プロセス内でプラグイン dir の HEAD の完全な SHA を取る
+local child_head = function(name)
+	return child.lua_get(
+		([[vim.trim(require('hako.git').run({ 'git', '-C', require('hako.registry').get(%q).dir, 'rev-parse', 'HEAD' }))]]):format(name)
+	)
+end
+
+T_child['setup'] = MiniTest.new_set()
+
+T_child['setup']['eager プラグインは rtp に載り loaded 扱いになる'] = function()
+	child_setup('{ { path = _G.fixture } }')
+	eq(child.lua_get([[vim.fn.stridx(vim.api.nvim_get_option_value('runtimepath', {}), _G.fixture) >= 0]]), true)
+	eq(child.lua_get([[require('hako.registry').list[1].loaded]]), true)
+	eq(child.lua_get([[require('hako.registry').list[1].reason]]), 'startup')
+end
+
+T_child['setup']['存在しないローカルパスは壊れ扱いになる'] = function()
+	child_setup('{ { path = "/nonexistent-hako-broken" } }')
+	local rows = child.lua_get([[require('hako').status()]])
+	eq(rows[1].broken, true)
+end
+
+T_child['lazy'] = MiniTest.new_set()
+
+T_child['lazy']['cmd トリガーで本物のコマンドに差し替わる'] = function()
+	child_setup('{ { path = _G.fixture, lazy = { cmd = "HakoFixtureHello" } } }')
+	eq(child.lua_get([[vim.fn.exists(':HakoFixtureHello')]]), 2)
+	eq(fix_loaded(), -1)
+	child.cmd('HakoFixtureHello')
+	eq(fix_loaded(), 1)
+	eq(child.lua_get([[vim.g.PM_FIX_HELLO]]), 1)
+	eq(child.lua_get([[require('hako.registry').list[1].reason]]), 'cmd:HakoFixtureHello')
+end
+
+T_child['lazy']['event トリガーで読み込まれる'] = function()
+	child_setup('{ { path = _G.fixture, lazy = { event = "User" } } }')
+	child.lua([[vim.api.nvim_exec_autocmds('User', { pattern = 'X' })]])
+	eq(fix_loaded(), 1)
+end
+
+T_child['lazy']['HakoLoad で手動読み込みできる'] = function()
+	child_setup('{ { path = _G.fixture, lazy = true } }')
+	child.cmd('HakoLoad ' .. fixture_name())
+	eq(fix_loaded(), 1)
+end
+
+T_child['lazy']['depends は読み込む前に解決される'] = function()
+	child_setup(
+		'{ { path = _G.fixture, name = "dep-a", lazy = true }, { path = _G.fixture, name = "dep-b", depends = "dep-a", lazy = true } }'
+	)
+	child.cmd('HakoLoad dep-b')
+	eq(child.lua_get([[require('hako.registry').get("dep-a").loaded]]), true)
+	eq(child.lua_get([[require('hako.registry').get("dep-b").loaded]]), true)
+end
+
+T_child['reload'] = MiniTest.new_set()
+
+T_child['reload']['plugin/ を読み直し require キャッシュを外す'] = function()
+	child_setup('{ { path = _G.fixture, lazy = true } }')
+	child.cmd('HakoLoad ' .. fixture_name())
+	eq(fix_loaded(), 1)
+	-- 一度 require してから書き換え、reload でキャッシュが外れたか確かめる
+	child.lua([[require('fixturemod').n = 99]])
+	child.cmd('HakoReload ' .. fixture_name())
+	-- キャッシュが外れていれば require はファイルから読み直す
+	eq(child.lua_get([[require('fixturemod').n]]), 1)
+	eq(fix_loaded(), 2)
+end
+
+T_child['help'] = MiniTest.new_set()
+
+T_child['help']['未読み込みでも :h でヘルプを開ける'] = function()
+	child_setup('{ { path = _G.fixture, lazy = true } }')
+	-- テストでは VimEnter 前に検査するため、本物の VimEnter 相当を直接呼ぶ
+	child.lua([[require('hako.loader').activate_installed()]])
+	eq(child.lua_get([[vim.fn.stridx(vim.api.nvim_get_option_value('runtimepath', {}), _G.fixture) >= 0]]), true)
+	eq(child.lua_get([[vim.fn.filereadable(_G.fixture .. '/doc/tags')]]), 1)
+	child.cmd('h fixture-plugin')
+	eq(child.lua_get([[vim.bo.buftype]]), 'help')
+end
+
+T_child['status'] = MiniTest.new_set()
+
+T_child['status']['読み込みで state が変わる'] = function()
+	child_setup('{ { path = _G.fixture, lazy = { cmd = "HakoFixtureHello" } } }')
+	local rows = child.lua_get([[require('hako').status()]])
+	eq(rows[1].state, 'lazy')
+	child.cmd('HakoFixtureHello')
+	rows = child.lua_get([[require('hako').status()]])
+	eq(rows[1].state, 'loaded')
+end
+
+T_child['clean'] = MiniTest.new_set()
+
+T_child['clean']['spec に無いディレクトリを ! で消す'] = function()
+	child_setup('{}')
+	child.lua([[
+		local stray = _G.pm_base .. '/github.com/stray/repo'
+		vim.fn.mkdir(stray .. '/.git', 'p')
+		_G.stray = stray
+	]])
+	local doomed = child.lua_get([[require('hako').clean(false)]])
+	eq(#doomed, 1)
+	eq(child.lua_get([[vim.fn.isdirectory(_G.stray)]]), 1)
+	child.cmd('HakoClean!')
+	eq(child.lua_get([[vim.fn.isdirectory(_G.stray)]]), 0)
+end
+
+T_child['lock'] = MiniTest.new_set()
+
+T_child['lock']['update は最新に進み lockfile も更新する。! では書き換えない'] = function()
+	local fx = ensure_git_fixture()
+	child.lua(('_G.lockfile = %q'):format(vim.fn.tempname() .. '/lock.json'))
+	child.lua(('_G.url = %q'):format('file://' .. fx.origin))
+	child_setup('{ { url = _G.url, name = "gitfix" } }', 'lockfile = _G.lockfile')
+	eq(child_head('gitfix'), fx.sha1)
+	child.cmd('HakoLock')
+	local sha2 = fx.commit('v2')
+	child.cmd('HakoUpdate')
+	-- 最新に進み、lockfile も新しいバージョンで書き換わる
+	eq(child_head('gitfix'), sha2)
+	eq(child.lua_get([[require('hako.lock').read().gitfix]]), sha2)
+	-- bang の代わりに --no-lockfile-update フラグで lockfile を書き換えない
+	child.lua([[require('hako.lock').write({ gitfix = 'old' })]])
+	child.cmd('HakoUpdate --no-lockfile-update')
+	eq(child_head('gitfix'), sha2)
+	eq(child.lua_get([[require('hako.lock').read().gitfix]]), 'old')
+end
+
+T_child['lock']['restore は lockfile のバージョンに戻す'] = function()
+	local fx = ensure_git_fixture()
+	child.lua(('_G.lockfile = %q'):format(vim.fn.tempname() .. '/lock.json'))
+	child.lua(('_G.url = %q'):format('file://' .. fx.origin))
+	child_setup('{ { url = _G.url, name = "gitfix" } }', 'lockfile = _G.lockfile')
+	child.cmd('HakoLock')
+	local sha2 = fx.commit('v2')
+	child.cmd('HakoUpdate')
+	eq(child_head('gitfix'), sha2)
+	-- lockfile を古いバージョンに戻して restore すると、プラグインも戻る (ロールバック)
+	child.lua(('_G.sha1 = %q'):format(fx.sha1))
+	child.lua([[require('hako.lock').write({ gitfix = _G.sha1 })]])
+	child.cmd('HakoRestore')
+	eq(child_head('gitfix'), fx.sha1)
+end
+
+T_child['lock']['lockfile があれば install もそのバージョンに入る'] = function()
+	local fx = ensure_git_fixture()
+	fx.commit('v2')
+	child.lua(('_G.lockfile = %q'):format(vim.fn.tempname() .. '/lock.json'))
+	child.lua(('_G.url = %q'):format('file://' .. fx.origin))
+	child.lua(('_G.sha1 = %q'):format(fx.sha1))
+	-- setup の前に古いバージョン (v1) を lockfile に書いておく
+	child.lua([[require('hako.lock').init(_G.lockfile)]])
+	child.lua([[require('hako.lock').write({ gitfix = _G.sha1 })]])
+	child_setup('{ { url = _G.url, name = "gitfix" } }', 'lockfile = _G.lockfile')
+	-- origin の HEAD は v2 だが、lockfile の v1 で入る
+	eq(child_head('gitfix'), fx.sha1)
+end
+
+T_child['lock']['spec の rev は lockfile より優先される'] = function()
+	local fx = ensure_git_fixture()
+	local sha2 = fx.commit('v2')
+	child.lua(('_G.lockfile = %q'):format(vim.fn.tempname() .. '/lock.json'))
+	child.lua(('_G.url = %q'):format('file://' .. fx.origin))
+	child.lua(('_G.sha1 = %q'):format(fx.sha1))
+	child.lua([[require('hako.lock').init(_G.lockfile)]])
+	child.lua([[require('hako.lock').write({ gitfix = _G.sha1 })]])
+	child_setup('{ { url = _G.url, name = "gitfix", rev = "main" } }', 'lockfile = _G.lockfile')
+	child.cmd('HakoUpdate')
+	-- rev に追従し、lockfile も解決後の SHA で書き換わる
+	eq(child_head('gitfix'), sha2)
+	eq(child.lua_get([[require('hako.lock').read().gitfix]]), sha2)
+end
+
+T_child['lock']['spec.rev (SHA) と lockfile が食い違うと起動時に警告する'] = function()
+	local fx = ensure_git_fixture()
+	child.lua(('_G.lockfile = %q'):format(vim.fn.tempname() .. '/lock.json'))
+	child.lua(('_G.url = %q'):format('file://' .. fx.origin))
+	child.lua(('_G.sha1 = %q'):format(fx.sha1))
+	-- lockfile には異なる SHA を書いて矛盾させておく
+	child.lua([[require('hako.lock').init(_G.lockfile)]])
+	child.lua([[require('hako.lock').write({ gitfix = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' })]])
+	child.lua([[_G.notifies = {}]])
+	child.lua([[vim.notify = function(msg) table.insert(_G.notifies, tostring(msg)) end]])
+	child_setup('{ { url = _G.url, name = "gitfix", rev = _G.sha1 } }', 'lockfile = _G.lockfile')
+	local found = child.lua_get(
+		[[vim.iter(_G.notifies):find(function(m) return m:find('spec.rev と lockfile が一致しません', 1, true) ~= nil end) ~= nil]]
+	)
+	eq(found, true)
+end
+
+T_child['health'] = MiniTest.new_set()
+
+T_child['health']['問題がなければ error を報告しない'] = function()
+	child_setup('{ { path = _G.fixture } }')
+	child.lua([[
+		_G.health_errors = {}
+		local orig = vim.health.error
+		vim.health.error = function(msg) table.insert(_G.health_errors, msg) end
+		local ok, err = pcall(require('hako.health').check)
+		vim.health.error = orig
+		_G.health_ok = ok
+		_G.health_err = tostring(err)
+	]])
+	eq(child.lua_get([[_G.health_ok]]), true)
+	eq(child.lua_get([[_G.health_err]]), 'nil')
+	eq(child.lua_get([[#_G.health_errors]]), 0)
+end
+
+T['統合テスト'] = T_child
+
+return T
