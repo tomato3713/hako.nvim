@@ -165,7 +165,8 @@ local ensure_fixture = function()
 	}, dir .. '/plugin/fixture.lua')
 	vim.fn.writefile({ 'return { n = 1 }' }, dir .. '/lua/fixturemod.lua')
 	vim.fn.writefile({ '*fixture-plugin*', '', 'hako のテスト用のダミープラグイン。' }, dir .. '/doc/fixture.txt')
-	fixture_dir = vim.uv.fs_realpath(dir)
+	-- Windows では realpath が \ 区切りで返るため、rtp (normalize 済み) と比較できるよう揃える
+	fixture_dir = vim.fs.normalize(vim.uv.fs_realpath(dir))
 	return fixture_dir
 end
 
