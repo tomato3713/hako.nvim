@@ -97,9 +97,13 @@ M.detail = function(name)
 			table.insert(lines, ('head: %s (%s)'):format(head.sha, head.branch))
 		end
 	end
-	local locked = lock.read()
-	if locked and locked[p.name] then
-		table.insert(lines, ('lock: %s'):format(locked[p.name]:sub(1, 7)))
+	local entry = lock.entry_for(p, lock.read())
+	if entry then
+		local label = entry.sha:sub(1, 7)
+		if entry.branch then
+			label = label .. ' (' .. entry.branch .. ')'
+		end
+		table.insert(lines, ('lock: %s'):format(label))
 	end
 	local triggers = trigger_summary(p.lazy)
 	if triggers ~= '' then

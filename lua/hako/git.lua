@@ -81,14 +81,15 @@ end
 
 --- 現在の HEAD 情報を返す。空リポジトリなど失敗時は nil
 ---@param dir string
----@return { sha?: string, branch?: string }|nil
+---@return { sha?: string, full?: string, branch?: string }|nil
 M.head = function(dir)
-	local ok, sha = pcall(M.run, { 'git', '-C', dir, 'rev-parse', '--short', 'HEAD' })
+	local ok, full = pcall(M.run, { 'git', '-C', dir, 'rev-parse', 'HEAD' })
 	if not ok then
 		return nil
 	end
+	local sha = vim.trim(M.run({ 'git', '-C', dir, 'rev-parse', '--short', 'HEAD' }))
 	local branch = vim.trim(M.run({ 'git', '-C', dir, 'rev-parse', '--abbrev-ref', 'HEAD' }))
-	return { sha = vim.trim(sha), branch = branch }
+	return { sha = sha, full = vim.trim(full), branch = branch }
 end
 
 --- 現在の HEAD の完全な SHA。lockfile への記録に使う

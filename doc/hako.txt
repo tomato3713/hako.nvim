@@ -143,6 +143,16 @@ lockfile							*hako-lock*
 `stdpath('config')/hako-lock.json` に書き出す。dotfiles に入れてコミット
 しておけば、別マシンでも同じバージョンを再現できる。
 
+1 エントリは 1 行で、リポジトリパス・ブランチ・SHA を持つ。
+
+	"github.com/lewis6991/gitsigns.nvim": { "branch": "main", "sha": "..." }
+
+Renovate 連携: renovate.json に
+`"extends": ["github>tomato3713/hako.nvim"]` を足すと、lockfile の SHA
+更新 (1 PR にまとまる) と spec のタグ固定 (rev = 'v1.2.3') を自動で PR
+してくれる。マージ後に :HakoRestore で適用する。rev をブランチ ('main')
+で追従させているプラグインは更新の必要がないため対象外。
+
 lockfile の読み書きのタイミング:
 - インストール (:HakoInstall) は spec の rev が無いプラグインを、lockfile
   に記録があればその SHA で入れる。なければ最新になる

@@ -100,7 +100,8 @@ end
 local install_one = function(p, locked)
 	git.clone(p.url, p.dir)
 	-- spec の rev が最優先。無ければ lockfile の SHA で別マシンでも同じ版を再現する
-	local rev = p.rev or (locked and locked[p.name] or nil)
+	local entry = locked and lock.entry_for(p, locked) or nil
+	local rev = p.rev or (entry and entry.sha or nil)
 	if rev then
 		git.checkout(p.dir, rev)
 	end
@@ -150,22 +151,25 @@ M.install = function(names)
 end
 
 --- インストール済み URL プラグインの現在のバージョンを集めて lockfile に書き込む
----@return table revs
+---@return table entries
 ---@return string[] skipped
 local write_lockfile = function()
-	local revs, skipped = {}, {}
+	local entries, skipped = {}, {}
 	for _, p in ipairs(registry.list) do
 		if p.url and not p.broken and loader.is_installed(p) then
-			local ok, sha = pcall(git.head_sha, p.dir)
-			if ok then
-				revs[p.name] = sha
+			local ok, head = pcall(git.head, p.dir)
+			if ok and head then
+				entries[store.url_to_relpath(p.url)] = {
+					branch = head.branch ~= 'HEAD' and head.branch or nil,
+					sha = head.full or head.sha,
+				}
 			else
 				table.insert(skipped, p.name)
 			end
 		end
 	end
-	lock.write(revs)
-	return revs, skipped
+	lock.write(entries)
+	return entries, skipped
 end
 
 --- URL プラグインを最新に更新し、lockfile を書き直す。
@@ -283,15 +287,16 @@ M.restore = function(names)
 	local failed = {}
 	for _, p in ipairs(targets) do
 		-- spec の rev 固定と lock 記録の無いプラグインは対象外
-		if p.path or p.rev or not locked[p.name] then
+		if p.path or p.rev or not lock.entry_for(p, locked) then
 			skipped = skipped + 1
 		elseif not loader.is_installed(p) then
 			vim.notify(('hako: %s は未インストールです (:HakoInstall)'):format(p.name), vim.log.levels.WARN)
 		else
 			local ok, err = pcall(function()
-				if git.head_sha(p.dir) ~= locked[p.name] then
+				local entry = lock.entry_for(p, locked)
+				if entry and git.head_sha(p.dir) ~= entry.sha then
 					git.fetch(p.dir)
-					git.checkout(p.dir, locked[p.name])
+					git.checkout(p.dir, entry.sha)
 					M.run_build(p)
 					loader.ensure_helptags(p)
 				end

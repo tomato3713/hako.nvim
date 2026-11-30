@@ -115,14 +115,32 @@ end
 T['lock'] = MiniTest.new_set({
 	hooks = {
 		pre_case = function()
+			store.init(vim.fn.tempname()) -- normalize が保存先パスを計算するため
 			lock.init(vim.fn.tempname() .. '/lock.json')
 		end,
 	},
 })
 
-T['lock']['書いた内容を読み戻せる'] = function()
-	lock.write({ b = '2222', a = '1111' })
-	eq(lock.read(), { b = '2222', a = '1111' })
+T['lock']['v2 形式 (branch + sha) を読み戻せる'] = function()
+	lock.write({ ['github.com/o/r'] = { branch = 'main', sha = string.rep('a', 40) } })
+	local p = spec_mod.normalize('https://github.com/o/r')
+	local entry = lock.entry_for(p, lock.read())
+	eq(entry.branch, 'main')
+	eq(entry.sha, string.rep('a', 40))
+end
+
+T['lock']['1 エントリ 1 行で出力される (Renovate プリセットとの契約)'] = function()
+	lock.write({ ['github.com/o/r'] = { branch = 'main', sha = string.rep('a', 40) } })
+	eq(vim.fn.readfile(lock.path())[2], ('  "github.com/o/r": { "branch": "main", "sha": "%s" }'):format(string.rep('a', 40)))
+	-- detached HEAD で lock した場合は branch を省く (Renovate の対象外になる)
+	lock.write({ ['github.com/o/r'] = { sha = string.rep('b', 40) } })
+	eq(vim.fn.readfile(lock.path())[2], ('  "github.com/o/r": { "sha": "%s" }'):format(string.rep('b', 40)))
+end
+
+T['lock']['旧形式 (プラグイン名 → SHA) も読める'] = function()
+	lock.write({ gitfix = '1111' })
+	local p = spec_mod.normalize({ url = 'https://github.com/o/r', name = 'gitfix' })
+	eq(lock.entry_for(p, lock.read()).sha, '1111')
 end
 
 T['lock']['ファイルが無ければ nil を返す'] = function()
@@ -130,20 +148,24 @@ T['lock']['ファイルが無ければ nil を返す'] = function()
 end
 
 T['lock']['spec.rev (SHA) と lockfile の食い違いを検出する'] = function()
+	-- 旧形式 (名前基準) のエントリでも検出できる
 	lock.write({ gitfix = 'deadbeef' })
-	local p_sha = spec_mod.normalize({ url = 'https://a/gitfix', name = 'gitfix', rev = '1234567890abcdef1234567890abcdef12345678' })
+	local p_sha = spec_mod.normalize({ url = 'https://github.com/a/gitfix', name = 'gitfix', rev = '1234567890abcdef1234567890abcdef12345678' })
 	local warns = lock.check_conflicts({ p_sha })
 	eq(#warns, 1)
 	eq(warns[1]:find('gitfix', 1, true) ~= nil, true)
+	-- v2 (リポジトリパス基準) でも検出できる
+	lock.write({ ['github.com/a/gitfix'] = { branch = 'main', sha = string.rep('f', 40) } })
+	eq(#lock.check_conflicts({ p_sha }), 1)
 	-- 一致していれば警告なし (大文字小文字は問わない)
 	lock.write({ gitfix = '1234567890ABCDEF1234567890ABCDEF12345678' })
 	eq(#lock.check_conflicts({ p_sha }), 0)
 	-- ブランチ固定は移動する前提なので対象外
 	lock.write({ gitfix = 'deadbeef' })
-	local p_branch = spec_mod.normalize({ url = 'https://a/gitfix', name = 'gitfix', rev = 'main' })
+	local p_branch = spec_mod.normalize({ url = 'https://github.com/a/gitfix', name = 'gitfix', rev = 'main' })
 	eq(#lock.check_conflicts({ p_branch }), 0)
 	-- lockfile に記録がなければ対象外
-	eq(#lock.check_conflicts({ spec_mod.normalize({ url = 'https://a/other', name = 'other', rev = '1234567890abcdef1234567890abcdef12345678' }) }), 0)
+	eq(#lock.check_conflicts({ spec_mod.normalize({ url = 'https://github.com/a/other', name = 'other', rev = '1234567890abcdef1234567890abcdef12345678' }) }), 0)
 end
 
 -- ---- 統合テスト (子プロセス) ----
@@ -338,6 +360,13 @@ T_child['clean']['spec に無いディレクトリを ! で消す'] = function()
 	eq(child.lua_get([[vim.fn.isdirectory(_G.stray)]]), 0)
 end
 
+--- 子プロセス内で lockfile に記録された SHA を取る (v2/旧形式どちらでも)
+local child_lock_sha = function(name)
+	return child.lua_get(
+		([[((function() local p = require('hako.registry').get(%q); local e = require('hako.lock').entry_for(p, require('hako.lock').read()); return e and e.sha or nil end)())]]):format(name)
+	)
+end
+
 T_child['lock'] = MiniTest.new_set()
 
 T_child['lock']['update は最新に進み lockfile も更新する。! では書き換えない'] = function()
@@ -351,12 +380,12 @@ T_child['lock']['update は最新に進み lockfile も更新する。! では�
 	child.cmd('HakoUpdate')
 	-- 最新に進み、lockfile も新しいバージョンで書き換わる
 	eq(child_head('gitfix'), sha2)
-	eq(child.lua_get([[require('hako.lock').read().gitfix]]), sha2)
+	eq(child_lock_sha('gitfix'), sha2)
 	-- bang の代わりに --no-lockfile-update フラグで lockfile を書き換えない
 	child.lua([[require('hako.lock').write({ gitfix = 'old' })]])
 	child.cmd('HakoUpdate --no-lockfile-update')
 	eq(child_head('gitfix'), sha2)
-	eq(child.lua_get([[require('hako.lock').read().gitfix]]), 'old')
+	eq(child_lock_sha('gitfix'), 'old')
 end
 
 T_child['lock']['restore は lockfile のバージョンに戻す'] = function()
@@ -401,7 +430,7 @@ T_child['lock']['spec の rev は lockfile より優先される'] = function()
 	child.cmd('HakoUpdate')
 	-- rev に追従し、lockfile も解決後の SHA で書き換わる
 	eq(child_head('gitfix'), sha2)
-	eq(child.lua_get([[require('hako.lock').read().gitfix]]), sha2)
+	eq(child_lock_sha('gitfix'), sha2)
 end
 
 T_child['lock']['spec.rev (SHA) と lockfile が食い違うと起動時に警告する'] = function()

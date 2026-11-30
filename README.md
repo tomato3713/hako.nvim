@@ -53,6 +53,21 @@ return {
 | `:HakoLock` | 現在のバージョンを lockfile に書き出す |
 | `:HakoClean[!]` | spec に無いプラグインを消す (! で実行) |
 
+## Renovate 連携
+
+lockfile の SHA 更新と spec のタグ固定 (`rev = 'v1.2.3'`) を Renovate に任せられる。
+renovate.json に 1 行足すだけ。
+
+```json
+{
+  "extends": ["github>tomato3713/hako.nvim"]
+}
+```
+
+- lockfile の SHA は各リポジトリのブランチ最新に追従し、**1 PR にまとめて**提案される。マージ後に `:HakoRestore` で適用する
+- spec のタグ固定はプラグインごとの個別 PR になる
+- `rev = 'main'` (ブランチ追従) は更新の必要がないため対象外
+
 ## 開発
 
 ```sh
