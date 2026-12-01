@@ -168,6 +168,17 @@ T['lock']['spec.rev (SHA) と lockfile の食い違いを検出する'] = functi
 	eq(#lock.check_conflicts({ spec_mod.normalize({ url = 'https://github.com/a/other', name = 'other', rev = '1234567890abcdef1234567890abcdef12345678' }) }), 0)
 end
 
+T['renovate'] = MiniTest.new_set()
+
+T['renovate']['default.json は renovate.lua の生成物と一致する (SSoT)'] = function()
+	-- default.json を手で編集したらこのテストが落ちる。変更は lua/hako/renovate.lua
+	-- (lockfile の行フォーマットは lock.lua の M.FIELDS) を変えて
+	-- scripts/gen-renovate.lua で再生成する
+	local renovate = require('hako.renovate')
+	local actual = table.concat(vim.fn.readfile(vim.fn.getcwd() .. '/default.json'), '\n')
+	eq(renovate.render(), actual)
+end
+
 -- ---- 統合テスト (子プロセス) ----
 local child = MiniTest.new_child_neovim()
 

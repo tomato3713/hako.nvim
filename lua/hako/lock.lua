@@ -3,6 +3,21 @@ local store = require('hako.store')
 
 local M = {}
 
+-- lockfile 1 行のフォーマット定義。writer (:HakoLock) と Renovate プリセット
+-- (lua/hako/renovate.lua → default.json) の唯一の定義源。
+--   key     : JSON のキー
+--   group   : Renovate のキャプチャグループ名。無いフィールドは正規表現に入らない
+--   pattern : Renovate 正規表現 (RE2) での値のパターン
+--   optional: writer が省略できる (例: detached HEAD では branch を書かない)
+--   ※ branch は writer には optional だが、group を持つため Renovate の
+--     解析対象には含まれる (branch 無しの行は Renovate の対象外)
+M.FIELDS = {
+	{ key = 'branch', group = 'currentValue', pattern = '[^"]+', optional = true },
+	{ key = 'sha', group = 'currentDigest', pattern = '[0-9a-f]{40}' },
+}
+
+M.LOCKFILE_NAME = 'hako-lock.json'
+
 local path_override = nil
 
 --- lockfile の場所。setup({ lockfile = ... }) で差し替えられる (テスト用)
@@ -13,7 +28,7 @@ end
 
 ---@return string
 M.path = function()
-	return path_override or vim.fs.joinpath(vim.fn.stdpath('config'), 'hako-lock.json')
+	return path_override or vim.fs.joinpath(vim.fn.stdpath('config'), M.LOCKFILE_NAME)
 end
 
 --- lockfile を読む。無い・空・壊れている場合は nil
@@ -60,7 +75,8 @@ M.entry_for = function(p, locked)
 end
 
 --- リポジトリパス → { branch, sha } を書き出す。キーのソートは git diff を安定させるため。
---- 1 エントリ 1 行で出力するのは Renovate の custom manager (default.json) が解析するため
+--- 1 エントリ 1 行で出力するのは Renovate の custom manager (default.json) が解析するため。
+--- 行の構造は M.FIELDS から組み立てる (フォーマットの定義はそこにしかない)
 ---@param entries table { [リポジトリパス]: { branch?: string, sha: string } }
 M.write = function(entries)
 	local keys = vim.tbl_keys(entries)
@@ -71,19 +87,36 @@ M.write = function(entries)
 		if type(entry) == 'string' then
 			entry = { sha = entry } -- 旧形式 (値が SHA 文字列) も受け付ける
 		end
-		local comma = i < #keys and ',' or ''
-		local value
-		if entry.branch then
-			value = ('{ "branch": %s, "sha": %s }'):format(vim.json.encode(entry.branch), vim.json.encode(entry.sha))
-		else
-			value = ('{ "sha": %s }'):format(vim.json.encode(entry.sha))
+		local values = {}
+		for _, f in ipairs(M.FIELDS) do
+			local v = entry[f.key]
+			if v ~= nil then
+				table.insert(values, ('%s: %s'):format(vim.json.encode(f.key), vim.json.encode(v)))
+			elseif not f.optional then
+				error(('hako: lockfile エントリ %s に必須の %s がありません'):format(key, f.key))
+			end
 		end
-		table.insert(lines, ('  %s: %s%s'):format(vim.json.encode(key), value, comma))
+		local comma = i < #keys and ',' or ''
+		table.insert(lines, ('  %s: { %s }%s'):format(vim.json.encode(key), table.concat(values, ', '), comma))
 	end
 	table.insert(lines, '}')
 	-- テストなどで親ディレクトリがまだ無いこともある
 	vim.fn.mkdir(vim.fs.dirname(M.path()), 'p')
 	vim.fn.writefile(lines, M.path())
+end
+
+--- Renovate (default.json) の lockfile マネージャー定義。行フォーマットは M.FIELDS から生成する
+---@return { file_pattern: string, match_string: string }
+M.renovate_manager = function()
+	local file_pattern = ('/(^|/)%s/$/'):format(M.LOCKFILE_NAME:gsub('%.', '\\.'))
+	local fields = {}
+	for _, f in ipairs(M.FIELDS) do
+		if f.group then
+			table.insert(fields, ('"%s"\\s*:\\s*"(?<%s>%s)"'):format(f.key, f.group, f.pattern))
+		end
+	end
+	local match_string = ('"github\\.com/(?<depName>[^/@]+/[^"]+)"\\s*:\\s*\\{\\s*%s\\s*\\}'):format(table.concat(fields, '\\s*,\\s*'))
+	return { file_pattern = file_pattern, match_string = match_string }
 end
 
 --- spec.rev を SHA で固定しているプラグインについて、lockfile の記録との

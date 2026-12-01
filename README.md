@@ -68,6 +68,8 @@ renovate.json に 1 行足すだけ。
 - spec のタグ固定はプラグインごとの個別 PR になる
 - `rev = 'main'` (ブランチ追従) は更新の必要がないため対象外
 
+`default.json` は生成物である (SSoT)。lockfile の行フォーマットの定義は `lua/hako/lock.lua` の `M.FIELDS`、生成器は `lua/hako/renovate.lua`。変更後は `nvim -l scripts/gen-renovate.lua` で再生成する (テストが drift を検出する)。
+
 ## 開発
 
 ```sh

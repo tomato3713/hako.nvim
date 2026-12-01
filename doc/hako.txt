@@ -153,6 +153,10 @@ Renovate 連携: renovate.json に
 してくれる。マージ後に :HakoRestore で適用する。rev をブランチ ('main')
 で追従させているプラグインは更新の必要がないため対象外。
 
+default.json は生成物である (SSoT)。行フォーマットの定義は hako-lock の
+FIELDS (lua/hako/lock.lua)、生成器は lua/hako/renovate.lua。
+変更後は scripts/gen-renovate.lua で再生成する (テストが drift を検出する)。
+
 lockfile の読み書きのタイミング:
 - インストール (:HakoInstall) は spec の rev が無いプラグインを、lockfile
   に記録があればその SHA で入れる。なければ最新になる

@@ -12,12 +12,17 @@ local git = require('hako.git')
 local augroup = vim.api.nvim_create_augroup('hako', { clear = true })
 local commands_registered = false
 
---- spec ファイル (lua/spec/*.lua) のモジュール名を rtp から集める
+--- spec ファイルの置き場所。ここが唯一の定義源で、default_spec_modules の
+--- スキャンと Renovate プリセット (lua/hako/renovate.lua → default.json) の
+--- fileMatch がここから派生する
+M.SPEC_GLOB = 'lua/spec/*.lua'
+
+--- spec ファイル (M.SPEC_GLOB) のモジュール名を rtp から集める
 ---@return string[]
 local default_spec_modules = function()
 	local modules = {}
 	local seen = {}
-	for _, file in ipairs(vim.api.nvim_get_runtime_file('lua/spec/*.lua', true)) do
+	for _, file in ipairs(vim.api.nvim_get_runtime_file(M.SPEC_GLOB, true)) do
 		local name = vim.fs.basename(file):gsub('%.lua$', '')
 		if not seen[name] then
 			seen[name] = true

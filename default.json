@@ -5,9 +5,9 @@
 		{
 			"customType": "regex",
 			"description": "hako-lock.json: SHA 固定を各リポジトリのブランチ最新に追従させる",
-			"managerFilePatterns": ["/(^|/)hako-lock\\.json$/"],
+			"managerFilePatterns": ["/(^|/)hako-lock\\.json/$/"],
 			"matchStrings": [
-				"\"github\\.com/(?<depName>[^/@]+/[^\"]+)\"\\s*:\\s*\\{\\s*\"branch\"\\s*:\\s*\"(?<currentValue>[^\"]+)\"\\s*,\\s*\"sha\"\\s*:\\s*\"(?<currentDigest>[0-9a-f]{40})\""
+				"\"github\\.com/(?<depName>[^/@]+/[^\"]+)\"\\s*:\\s*\\{\\s*\"branch\"\\s*:\\s*\"(?<currentValue>[^\"]+)\"\\s*,\\s*\"sha\"\\s*:\\s*\"(?<currentDigest>[0-9a-f]{40})\"\\s*\\}"
 			],
 			"packageNameTemplate": "https://github.com/{{{depName}}}",
 			"datasourceTemplate": "git-refs",
