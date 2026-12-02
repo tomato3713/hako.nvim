@@ -109,9 +109,15 @@ local topo_sort = function(names)
 	return order
 end
 
+---@param p table
+---@return string
+local line_mark = function(p)
+	return marks[p.broken and 'error' or status.state(p)]
+end
+
 --- 1 成分のグラフを 2D キャンバス (箱 + 配線された矢印) に描く
 ---@param names string[] 成分のノード名
----@return string[]
+---@return { lines: string[], width: integer, height: integer }
 local render_component = function(names)
 	local order = topo_sort(names)
 
@@ -155,7 +161,7 @@ local render_component = function(names)
 			local col = math.max(clearance, max_right + 2)
 			max_right = math.max(max_right, col)
 			for i, t in ipairs(targets) do
-				t.branch = (i == #targets) and '┘' or '┬'
+				t.branch = (i == #targets) and '┘' or '┤'
 			end
 			table.insert(rails, { col = col, from = name, from_y = y[name], targets = targets })
 		end
@@ -185,8 +191,7 @@ local render_component = function(names)
 		end
 	end
 
-	-- レールと矢印を描く。空きセルだけ塗る (既存の線を壊さない)。
-	-- 矢頭 (↓ / ←) だけは意味の中核なので最後に強制描画する
+	-- レール (構造) と矢頭。矢頭 (↓ / ←) は意味の中核なので最後に強制描画する
 	for _, r in ipairs(rails) do
 		local col = r.col
 		local from_y = r.from_y
@@ -205,7 +210,6 @@ local render_component = function(names)
 				for x = box_center(t.name) + 1, col - 1 do
 					draw(t.yy - 1, x, '─')
 				end
-				put(t.yy - 1, box_center(t.name), '↓')
 			elseif t.yy < from_y then
 				-- 上向き (循環): 縦線を上へ、target の箱の右側から ←
 				for yy = t.yy + 1, from_y - 1 do
@@ -215,6 +219,14 @@ local render_component = function(names)
 				for x = #box_str(t.name) + 1, col - 1 do
 					draw(t.yy, x, '─')
 				end
+			end
+		end
+	end
+	for _, r in ipairs(rails) do
+		for _, t in ipairs(r.targets) do
+			if t.yy > r.from_y then
+				put(t.yy - 1, box_center(t.name), '↓')
+			elseif t.yy < r.from_y then
 				put(t.yy, #box_str(t.name), '←')
 			end
 		end
@@ -229,7 +241,7 @@ local render_component = function(names)
 		end
 		table.insert(out, (table.concat(line):gsub('%s+$', '')))
 	end
-	return out
+	return { lines = out, width = max_x + 1, height = #out }
 end
 
 --- 連結成分に分解する (辺の向きは問わない)
@@ -312,34 +324,79 @@ M.lines = function(focus)
 	local lines = { (' hako: %d plugins / %d edges / 循環: %s'):format(#registry.list, edges, has_cycle() and 'あり' or 'なし'), '' }
 
 	if focus then
-		vim.list_extend(lines, render_component(cluster_of(focus)))
+		vim.list_extend(lines, render_component(cluster_of(focus)).lines)
 		return lines
 	end
 
-	-- 連結成分ごとに描く (大きい成分が先)。単独ノードはコンパクトに列挙
+	-- 連結成分ごとに描き、幅が許す限り横に並べる (1 画面に収めるため)
 	local comps = components()
-	table.sort(comps, function(a, b)
-		return #a > #b
-	end)
+	local rendered = {}
 	local singletons = {}
 	for _, comp in ipairs(comps) do
-		if #comp == 1 then
-			table.insert(singletons, comp[1])
+		if #comp > 1 then
+			table.insert(rendered, render_component(comp))
 		else
-			vim.list_extend(lines, render_component(comp))
-			table.insert(lines, '')
+			table.insert(singletons, comp[1])
 		end
 	end
-	if #singletons > 0 then
-		table.sort(singletons)
-		table.insert(lines, '依存の無いプラグイン:')
-		local row = { '  ' }
-		for i, name in ipairs(singletons) do
-			table.insert(row, box_str(name))
-			if i % 3 == 0 or i == #singletons then
-				table.insert(lines, table.concat(row, ' '))
-				row = { '  ' }
+	table.sort(rendered, function(a, b)
+		return a.height > b.height
+	end)
+	local target_w = math.max(80, math.floor(vim.o.columns * 0.9) - 4)
+	local bands = {}
+	for _, comp in ipairs(rendered) do
+		local band = nil
+		for _, b in ipairs(bands) do
+			if b.width + comp.width + 2 <= target_w then
+				band = b
+				break
 			end
+		end
+		if not band then
+			band = { width = 0, height = 0, items = {} }
+			table.insert(bands, band)
+		end
+		table.insert(band.items, comp)
+		band.width = band.width + comp.width + 2
+		band.height = math.max(band.height, comp.height)
+	end
+	for _, band in ipairs(bands) do
+		for yi = 1, band.height do
+			local cells = {}
+			local x_off = 0
+			for _, comp in ipairs(band.items) do
+				local l = comp.lines[yi]
+				if l then
+					for x = 1, #l do
+						local ch = l:sub(x, x)
+						if ch ~= ' ' then
+							cells[x_off + x] = ch
+						end
+					end
+				end
+				x_off = x_off + comp.width + 2
+			end
+			local max_x = 0
+			for x in pairs(cells) do
+				max_x = math.max(max_x, x)
+			end
+			local row = {}
+			for x = 1, max_x do
+				row[x] = cells[x] or ' '
+			end
+			table.insert(lines, (table.concat(row):gsub('%s+$', '')))
+		end
+		table.insert(lines, '')
+	end
+
+	-- 依存の無いプラグインは箱を詰めてコンパクトに
+	table.sort(singletons)
+	local row = { '  ' }
+	for i, name in ipairs(singletons) do
+		table.insert(row, box_str(name))
+		if #row > 3 or i == #singletons then
+			table.insert(lines, table.concat(row, ' '))
+			row = { '  ' }
 		end
 	end
 	return lines
