@@ -104,7 +104,8 @@ walk = function(lines, name, prefix, body, ctx, kids_of)
 	local kids = kids_of(name)
 	for i, kid in ipairs(kids) do
 		local last = i == #kids
-		walk(lines, kid, body .. (last and '└── ' or '├── '), body .. (last and '    ' or '│   '), ctx, kids_of)
+		-- ─↑ : 依存の向き。子 (下) は親 (上) に依存する
+		walk(lines, kid, body .. (last and '└─↑ ' or '├─↑ '), body .. (last and '    ' or '│   '), ctx, kids_of)
 	end
 	table.remove(ctx.stack)
 end
@@ -167,6 +168,7 @@ M.lines = function(focus)
 		(' hako: %s'):format(summary),
 		'',
 		'● 読み込み済み  ○ 未読み込み   親 = 依存される側  子 = それを使うプラグイン',
+		'└─↑ : 依存の向き (子 → 親)。子は親に依存する',
 		'↪ = 定義済みノードへの参照 (パスで示す)',
 		'',
 	}

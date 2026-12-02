@@ -163,7 +163,7 @@ T['graph']['依存される側を親に、使う側を子に描く'] = function(
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib', name = 'lib' }))
 	local lines = graph.lines()
 	eq(vim.list_contains(lines, '○ lib'), true)
-	eq(vim.list_contains(lines, '└── ○ app'), true)
+	eq(vim.list_contains(lines, '└─↑ ○ app'), true)
 end
 
 T['graph']['lazy.source で結ばれた関係も子になる'] = function()
@@ -172,7 +172,7 @@ T['graph']['lazy.source で結ばれた関係も子になる'] = function()
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/y', name = 'y' }))
 	local lines = graph.lines()
 	eq(vim.list_contains(lines, '○ y'), true)
-	eq(vim.list_contains(lines, '└── ○ x'), true)
+	eq(vim.list_contains(lines, '└─↑ ○ x'), true)
 end
 
 T['graph']['循環を検出する'] = function()
