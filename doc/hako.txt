@@ -136,6 +136,10 @@ require するのが安全。
 チェックアウトする。:HakoUpdate は rev 固定のプラグインをその rev の
 最新まで追従させ、SHA 固定なら動かさない。
 
+rev は :HakoUpdate が追従する更新チャネルを示すもので、実際にインストール
+されるバージョンの決定は lockfile (|hako-lock|) が行う。lockfile に記録が
+あるときは install / restore とも lockfile の SHA が優先される。
+
 ==============================================================================
 lockfile							*hako-lock*
 
@@ -158,16 +162,17 @@ FIELDS (lua/hako/lock.lua)、生成器は lua/hako/renovate.lua。
 変更後は scripts/gen-renovate.lua で再生成する (テストが drift を検出する)。
 
 lockfile の読み書きのタイミング:
-- インストール (:HakoInstall) は spec の rev が無いプラグインを、lockfile
-  に記録があればその SHA で入れる。なければ最新になる
-- :HakoUpdate は最新に更新した後、lockfile を書き直す
+- lockfile がバージョンの SSoT。インストール (:HakoInstall) と
+  :HakoRestore は spec の rev より lockfile の SHA を優先する
+- :HakoUpdate は最新に更新した後、lockfile を書き直す。
+  バージョンを上げるのは :HakoUpdate だけ
 - :HakoUpdate --no-lockfile-update は lockfile を書き換えない (試してみたい
   とき)。駄目なら :HakoRestore で戻り、良ければ :HakoLock で固定する
-- :HakoRestore はインストール済みプラグインを lockfile のバージョンに
-  戻す。別マシンで dotfiles を pull した後や、更新の取り消しに使う
-- spec の rev があるプラグインは rev を優先する (lock で動かさない)
+- :HakoRestore はインストール済みプラグイン (rev 固定も含む) を lockfile の
+  バージョンに戻す。別マシンで dotfiles を pull した後や、更新の取り消しに使う
+- spec の rev は :HakoUpdate が追従する更新チャネル (|hako-rev|)
 - spec.rev を SHA 固定しているとき、lockfile の記録と食い違っていれば
-  起動時と :checkhealth hako で警告する (:HakoLock で lockfile を更新する)
+  起動時と :checkhealth hako で警告する (:HakoUpdate で合わせる)
 
 日々の流れの例:
 - 普段のマシン: :HakoUpdate → 動作確認 → dotfiles をコミット

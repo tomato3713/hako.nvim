@@ -133,7 +133,7 @@ M.check_conflicts = function(list)
 		local entry = M.entry_for(p, locked)
 		if p.url and p.rev and git.is_sha(p.rev) and entry then
 			if entry.sha:lower() ~= p.rev:lower() then
-				table.insert(warnings, ('spec.rev と lockfile が一致しません: %s (spec: %s, lock: %s) - :HakoLock で lockfile を更新してください'):format(p.name, p.rev:sub(1, 7), entry.sha:sub(1, 7)))
+				table.insert(warnings, ('spec.rev と lockfile が一致しません: %s (spec: %s, lock: %s) - :HakoUpdate で spec.rev に合わせてください'):format(p.name, p.rev:sub(1, 7), entry.sha:sub(1, 7)))
 			end
 		end
 	end

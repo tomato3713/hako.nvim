@@ -104,9 +104,10 @@ end
 ---@param locked? table lockfile の内容 { [name] = sha }
 local install_one = function(p, locked)
 	git.clone(p.url, p.dir)
-	-- spec の rev が最優先。無ければ lockfile の SHA で別マシンでも同じ版を再現する
+	-- lockfile がバージョンの SSoT。記録があるときは spec.rev より優先して
+	-- どのマシンでも同じ版を再現する。記録が無いときだけ spec.rev / 最新を使う
 	local entry = locked and lock.entry_for(p, locked) or nil
-	local rev = p.rev or (entry and entry.sha or nil)
+	local rev = (entry and entry.sha) or p.rev
 	if rev then
 		git.checkout(p.dir, rev, entry and entry.branch or nil)
 	end
@@ -270,6 +271,7 @@ M.lock = function()
 end
 
 --- インストール済みプラグインを lockfile のバージョンに揃える。
+--- lockfile がバージョンの SSoT なので spec.rev があるプラグインも対象になる。
 --- 別マシンで dotfiles を pull した後や、更新の取り消し (ロールバック) に使う
 ---@param names? string[] nil なら全 URL プラグイン
 M.restore = function(names)
@@ -299,8 +301,8 @@ M.restore = function(names)
 	local skipped = 0
 	local failed = {}
 	for _, p in ipairs(targets) do
-		-- spec の rev 固定と lock 記録の無いプラグインは対象外
-		if p.path or p.rev or not lock.entry_for(p, locked) then
+		-- ローカルパスと lock 記録の無いプラグインは対象外
+		if p.path or not lock.entry_for(p, locked) then
 			skipped = skipped + 1
 		elseif not loader.is_installed(p) then
 			vim.notify(('hako: %s は未インストールです (:HakoInstall)'):format(p.name), vim.log.levels.WARN)

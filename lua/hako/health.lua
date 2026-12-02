@@ -64,8 +64,9 @@ M.check = function()
 	else
 		local drift = {}
 		for _, p in ipairs(registry.list) do
+			-- lockfile がバージョンの SSoT なので rev 固定のプラグインも drift を見る
 			local entry = lock.entry_for(p, locked)
-			if p.url and not p.broken and not p.rev and entry and loader.is_installed(p) then
+			if p.url and not p.broken and entry and loader.is_installed(p) then
 				local ok, sha = pcall(require('hako.git').head_sha, p.dir)
 				if ok and sha ~= entry.sha then
 					table.insert(drift, p.name)
