@@ -158,52 +158,59 @@ T['graph'] = MiniTest.new_set({
 	},
 })
 
-T['graph']['依存を子としたツリーを描く'] = function()
+T['graph']['依存される側を親に、使う側を子に描く'] = function()
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/app', name = 'app', depends = 'lib' }))
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib', name = 'lib' }))
-	local joined = table.concat(graph.lines(), '\n')
-	eq(joined:find('└── ○ lib', 1, true) ~= nil, true)
-	eq(joined:find('循環: なし', 1, true) ~= nil, true)
+	local lines = graph.lines()
+	eq(vim.list_contains(lines, '○ lib'), true)
+	eq(vim.list_contains(lines, '└── ○ app'), true)
 end
 
-T['graph']['lazy.source 待ちも子になる'] = function()
+T['graph']['lazy.source で結ばれた関係も子になる'] = function()
+	-- x は y の読み込みに合わせて先に読まれる (= y の下に x がぶら下がる)
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/x', name = 'x', lazy = { source = 'y' } }))
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/y', name = 'y' }))
-	local joined = table.concat(graph.lines(), '\n')
-	eq(joined:find('└── ○ y', 1, true) ~= nil, true)
+	local lines = graph.lines()
+	eq(vim.list_contains(lines, '○ y'), true)
+	eq(vim.list_contains(lines, '└── ○ x'), true)
 end
 
 T['graph']['循環を検出する'] = function()
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/loop-a', name = 'loop-a', depends = 'loop-b' }))
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/loop-b', name = 'loop-b', depends = 'loop-a' }))
-	local joined = table.concat(graph.lines(), '\n')
-	eq(joined:find('循環: あり', 1, true) ~= nil, true)
-	eq(joined:find('↪ [1]', 1, true) ~= nil, true)
-end
-
-T['graph']['同じプラグインは一度しか描かない'] = function()
-	-- app と other が両方 lib に依存しても、lib は初回だけ展開される
-	registry.add(spec_mod.normalize({ url = 'https://github.com/a/app', name = 'app', depends = 'lib' }))
-	registry.add(spec_mod.normalize({ url = 'https://github.com/a/other', name = 'other', depends = 'lib' }))
-	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib', name = 'lib' }))
 	local lines = graph.lines()
-	local lib_lines = vim.iter(lines):filter(function(l)
-		return l:find('lib', 1, true) ~= nil
-	end):totable()
-	eq(#lib_lines, 1)
+	eq(lines[1]:find('循環: あり', 1, true) ~= nil, true)
 	local joined = table.concat(lines, '\n')
-	eq(joined:find('↪ [2]', 1, true) ~= nil, true)
+	eq(joined:find('↪ loop-a', 1, true) ~= nil, true)
 end
 
-T['graph']['focus で依存と被依存を絞り込める'] = function()
+T['graph']['複数の親を持つプラグインは最初の親だけに展開する'] = function()
+	-- lspconfig は mason と mason-lspconfig の両方から使われるが、描画は 1 回
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/mason-lspconfig', name = 'mason-lspconfig' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/mason', name = 'mason' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lspconfig', name = 'lspconfig', depends = { 'mason', 'mason-lspconfig' } }))
+	local lines = graph.lines()
+	local lsp_rows = vim.iter(lines):filter(function(l)
+		return l:find('○ lspconfig', 1, true) ~= nil
+	end):totable()
+	eq(#lsp_rows, 1) -- 定義は 1 行
+	local joined = table.concat(lines, '\n')
+	eq(joined:find('↪ mason ▸ lspconfig', 1, true) ~= nil, true)
+end
+
+T['graph']['focus で関係するプラグインに絞り込める'] = function()
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/app', name = 'app', depends = 'lib' }))
-	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib', name = 'lib' }))
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/other', name = 'other', depends = 'lib' }))
-	local joined = table.concat(graph.lines('lib'), '\n')
-	eq(joined:find('が読み込むプラグイン', 1, true) ~= nil, true)
-	eq(joined:find('に依存するプラグイン', 1, true) ~= nil, true)
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib', name = 'lib' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/unrelated', name = 'unrelated' }))
+	local lines = graph.lines('lib')
+	local joined = table.concat(lines, '\n')
+	-- lib を使う app/other と、lib が依存する先の両方が出る
+	eq(joined:find('■ lib を使っているプラグイン', 1, true) ~= nil, true)
+	eq(joined:find('■ lib が依存しているプラグイン', 1, true) ~= nil, true)
 	eq(joined:find('app', 1, true) ~= nil, true)
 	eq(joined:find('other', 1, true) ~= nil, true)
+	eq(joined:find('unrelated', 1, true) == nil, true)
 end
 
 T['renovate'] = MiniTest.new_set()

@@ -99,7 +99,7 @@ lockfile を手で編集して `:HakoRestore`。
 | `:HakoInstall [names...]` | 未インストールのプラグインを入れる | 新規エントリを追加 |
 | `:HakoUpdate [--no-lockfile-update] [names...]` | 追跡中の branch 先まで進める | 進めた分だけ書き換え |
 | `:HakoRestore [names...]` | lockfile の通りに揃える | 読むだけ |
-| `:HakoGraph [name]` | 依存関係のグラフを表示する | 読むだけ |
+| `:HakoGraph [name]` | 依存関係を `A ──→ B` の一覧で表示 | 読むだけ |
 | `:HakoClean[!]` | spec に無いプラグインを消す (! で実行) | 読むだけ |
 
 ## Renovate 連携
