@@ -158,58 +158,74 @@ T['graph'] = MiniTest.new_set({
 	},
 })
 
-T['graph']['依存される側を親に、使う側を子に描く'] = function()
-	registry.add(spec_mod.normalize({ url = 'https://github.com/a/app', name = 'app', depends = 'lib' }))
-	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib', name = 'lib' }))
+T['graph']['箱は [ 名前 ] で 1 回だけ描かれる'] = function()
+	-- app と other が両方 lib1 に依存しても、箱は 1 つ
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/app', name = 'app', depends = { 'lib1', 'lib2' } }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/other', name = 'other', depends = 'lib1' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib1', name = 'lib1' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib2', name = 'lib2' }))
 	local lines = graph.lines()
-	eq(vim.list_contains(lines, '○ lib'), true)
-	eq(vim.list_contains(lines, '└─↑ ○ app'), true)
+	local count = 0
+	for _, l in ipairs(lines) do
+		if l:find('^%[ lib1 %]') then
+			count = count + 1
+		end
+	end
+	eq(count, 1)
 end
 
-T['graph']['lazy.source で結ばれた関係も子になる'] = function()
-	-- x は y の読み込みに合わせて先に読まれる (= y の下に x がぶら下がる)
-	registry.add(spec_mod.normalize({ url = 'https://github.com/a/x', name = 'x', lazy = { source = 'y' } }))
-	registry.add(spec_mod.normalize({ url = 'https://github.com/a/y', name = 'y' }))
+T['graph']['依存の矢印が依存される側の箱に向く'] = function()
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/app', name = 'app', depends = 'lib1' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib1', name = 'lib1' }))
 	local lines = graph.lines()
-	eq(vim.list_contains(lines, '○ y'), true)
-	eq(vim.list_contains(lines, '└─↑ ○ x'), true)
+	local joined = table.concat(lines, '\n')
+	-- app のレールが lib1 の箱に ← で入る
+	eq(joined:find('[ lib1 ]←', 1, true) ~= nil, true)
+	eq(joined:find('[ app ]', 1, true) ~= nil, true)
 end
 
-T['graph']['循環を検出する'] = function()
+T['graph']['循環は上向きの矢印で表れる'] = function()
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/loop-a', name = 'loop-a', depends = 'loop-b' }))
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/loop-b', name = 'loop-b', depends = 'loop-a' }))
 	local lines = graph.lines()
 	eq(lines[1]:find('循環: あり', 1, true) ~= nil, true)
-	local joined = table.concat(lines, '\n')
-	eq(joined:find('↪ loop-a', 1, true) ~= nil, true)
+	-- 相互の矢印 (←) が 2 本引かれる
+	local arrows = vim.iter(lines):filter(function(l)
+		return l:find('←', 1, true) ~= nil
+	end):totable()
+	eq(#arrows, 2)
 end
 
-T['graph']['複数の親を持つプラグインは最初の親だけに展開する'] = function()
-	-- lspconfig は mason と mason-lspconfig の両方から使われるが、描画は 1 回
+T['graph']['複数の依存は上向きレール 2 本になる'] = function()
+	-- lspconfig は mason と mason-lspconfig の両方に依存。箱は 1 つで、
+	-- 両方の依存先の箱に ← が向かう
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/mason-lspconfig', name = 'mason-lspconfig' }))
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/mason', name = 'mason' }))
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lspconfig', name = 'lspconfig', depends = { 'mason', 'mason-lspconfig' } }))
 	local lines = graph.lines()
-	local lsp_rows = vim.iter(lines):filter(function(l)
-		return l:find('○ lspconfig', 1, true) ~= nil
+	local lsp_boxes = vim.iter(lines):filter(function(l)
+		return l:find('[ lspconfig ]', 1, true) ~= nil
 	end):totable()
-	eq(#lsp_rows, 1) -- 定義は 1 行
+	eq(#lsp_boxes, 1)
 	local joined = table.concat(lines, '\n')
-	eq(joined:find('↪ mason ▸ lspconfig', 1, true) ~= nil, true)
+	eq(joined:find('[ mason ]←', 1, true) ~= nil, true)
+	eq(joined:find('[ mason-lspconfig ]←', 1, true) ~= nil, true)
 end
 
-T['graph']['focus で関係するプラグインに絞り込める'] = function()
-	registry.add(spec_mod.normalize({ url = 'https://github.com/a/app', name = 'app', depends = 'lib' }))
-	registry.add(spec_mod.normalize({ url = 'https://github.com/a/other', name = 'other', depends = 'lib' }))
-	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib', name = 'lib' }))
+T['graph']['依存の無いプラグインも描かれる'] = function()
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/solo', name = 'solo' }))
+	local lines = graph.lines()
+	eq(vim.list_contains(lines, '[ solo ]'), true)
+end
+
+T['graph']['focus で関係するクラスタに絞り込める'] = function()
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/app', name = 'app', depends = 'lib1' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib1', name = 'lib1' }))
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/unrelated', name = 'unrelated' }))
-	local lines = graph.lines('lib')
+	local lines = graph.lines('app')
 	local joined = table.concat(lines, '\n')
-	-- lib を使う app/other と、lib が依存する先の両方が出る
-	eq(joined:find('■ lib を使っているプラグイン', 1, true) ~= nil, true)
-	eq(joined:find('■ lib が依存しているプラグイン', 1, true) ~= nil, true)
-	eq(joined:find('app', 1, true) ~= nil, true)
-	eq(joined:find('other', 1, true) ~= nil, true)
+	eq(joined:find('[ app ]', 1, true) ~= nil, true)
+	eq(joined:find('[ lib1 ]', 1, true) ~= nil, true)
 	eq(joined:find('unrelated', 1, true) == nil, true)
 end
 
