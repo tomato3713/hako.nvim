@@ -308,6 +308,41 @@ T_child['reload']['plugin/ を読み直し require キャッシュを外す'] = 
 	eq(fix_loaded(), 2)
 end
 
+T_child['reload']['spec の conf 変更を spec 再読み込みで取り込む'] = function()
+	-- テスト用の spec モジュールを一時ディレクトリに置いて rtp に載せる
+	local spec_root = vim.fn.tempname() .. '-specroot'
+	vim.fn.mkdir(spec_root .. '/lua', 'p')
+	local module_file = spec_root .. '/lua/spec_reload_test.lua'
+	vim.fn.writefile(
+		{ 'return { { path = _G.fixture, name = "gitfix", conf = function() _G.CONF_V = 1 end } }' },
+		module_file
+	)
+	child.lua(('vim.opt.rtp:prepend(%q)'):format(spec_root))
+	child_setup('{}', 'spec = { "spec_reload_test" }')
+	eq(child.lua_get([[_G.CONF_V]]), 1)
+	-- spec の conf を書き換えて reload すると新しい conf が走る
+	vim.fn.writefile(
+		{ 'return { { path = _G.fixture, name = "gitfix", conf = function() _G.CONF_V = 2 end } }' },
+		module_file
+	)
+	child.cmd('HakoReload gitfix')
+	eq(child.lua_get([[_G.CONF_V]]), 2)
+end
+
+T_child['reload']['依存と読み込み済みの被依存も一緒にリロードする'] = function()
+	child_setup(
+		'{ { path = _G.fixture, name = "dep-a", lazy = true, conf = function() _G.A = (_G.A or 0) + 1 end }, { path = _G.fixture, name = "dep-b", lazy = true, depends = "dep-a", conf = function() _G.B = (_G.B or 0) + 1 end } }'
+	)
+	-- dep-b を読むと依存 dep-a も一緒に読まれる
+	child.cmd('HakoReload dep-b')
+	eq(child.lua_get([[_G.A]]), 1)
+	eq(child.lua_get([[_G.B]]), 1)
+	-- dep-a をリロードすると読み込み済みの被依存 dep-b も一緒にリロードされる
+	child.cmd('HakoReload dep-a')
+	eq(child.lua_get([[_G.A]]), 2)
+	eq(child.lua_get([[_G.B]]), 2)
+end
+
 T_child['help'] = MiniTest.new_set()
 
 T_child['help']['未読み込みでも :h でヘルプを開ける'] = function()

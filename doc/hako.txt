@@ -81,9 +81,12 @@ require するのが安全。
 コマンド							*hako-commands*
 
 :HakoStatus [name]	読み込み状態の一覧を開く。name を渡すと詳細を表示
-:HakoReload {name}	プラグインを読み込み直す。plugin/ の再読み込み、
+:HakoReload {name}	プラグインを読み込み直す。関係するクラスタ (依存 →
+			自分 → 読み込み済みの被依存) の spec 定義を spec
+			ファイルから読み込み直し、まとめてリロードする。
 			lua の require キャッシュ解除、現在のバッファへの
-			ftplugin 適用し直しを行う
+			ftplugin 適用し直しを含む。lazy トリガーの変更は
+			再起動で反映
 :HakoInstall [names...]	未インストールのプラグインをクローンする。
 			lockfile に記録があればその SHA、なければ最新
 :HakoUpdate [--no-lockfile-update] [names...]

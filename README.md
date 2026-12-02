@@ -95,7 +95,7 @@ lockfile を手で編集して `:HakoRestore`。
 | コマンド | 説明 | lockfile |
 |---|---|---|
 | `:HakoStatus [name]` | 読み込み状態の一覧を開く | 読むだけ |
-| `:HakoReload {name}` | 読み込み直す (未読み込みなら読み込む) | 読むだけ |
+| `:HakoReload {name}` | 依存クラスタごと読み込み直す (spec定義の再取り込みを含む) | 読むだけ |
 | `:HakoInstall [names...]` | 未インストールのプラグインを入れる | 新規エントリを追加 |
 | `:HakoUpdate [--no-lockfile-update] [names...]` | 追跡中の branch 先まで進める | 進めた分だけ書き換え |
 | `:HakoRestore [names...]` | lockfile の通りに揃える | 読むだけ |

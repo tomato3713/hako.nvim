@@ -33,35 +33,45 @@ local default_spec_modules = function()
 	return modules
 end
 
---- spec を収集して正規化し、台帳に登録する
+--- spec を収集して正規化し、台帳に登録する。
+--- どの spec モジュールから来たかを p.spec_module に記録する
+--- (:HakoReload が spec 定義の再読み込みに使う)
 ---@param opts table
 local build_registry = function(opts)
 	registry.clear()
-	local raws = {}
+	local errors = {}
+	local register_source = function(mod, value)
+		local raws = {}
+		local ok, collected = pcall(function()
+			spec_mod.collect_specs(value, raws)
+			return raws
+		end)
+		if not ok then
+			table.insert(errors, ('hako: %s: %s'):format(mod or 'plugins', collected))
+			return
+		end
+		for i, raw in ipairs(collected) do
+			local ok2, p = pcall(spec_mod.normalize, raw)
+			if not ok2 then
+				table.insert(errors, ('hako: spec[%d]: %s'):format(i, p))
+			else
+				p.spec_module = mod
+				local added, err = registry.add(p)
+				if not added then
+					table.insert(errors, err)
+				end
+			end
+		end
+	end
 	for _, raw in ipairs(opts.plugins or {}) do
-		spec_mod.collect_specs(raw, raws)
+		register_source(nil, raw)
 	end
 	for _, mod in ipairs(opts.spec or default_spec_modules()) do
 		local ok, value = pcall(require, mod)
 		if not ok then
 			vim.notify(('hako: spec ファイル %s を読めません: %s'):format(mod, value), vim.log.levels.ERROR)
 		else
-			local ok2, err = pcall(spec_mod.collect_specs, value, raws)
-			if not ok2 then
-				vim.notify(('hako: %s: %s'):format(mod, err), vim.log.levels.ERROR)
-			end
-		end
-	end
-	local errors = {}
-	for i, raw in ipairs(raws) do
-		local ok, p = pcall(spec_mod.normalize, raw)
-		if not ok then
-			table.insert(errors, ('hako: spec[%d]: %s'):format(i, p))
-		else
-			local added, err = registry.add(p)
-			if not added then
-				table.insert(errors, err)
-			end
+			register_source(mod, value)
 		end
 	end
 	local err = registry.validate_deps() or registry.link_sources()
@@ -352,7 +362,83 @@ M.clean = function(apply)
 	return doomed
 end
 
---- 1 プラグインを読み込み直す。lua の require キャッシュも外すので plugin 開発の確認に使える
+--- プラグインの spec 定義を spec ファイルから読み込み直し、振る舞いを差し替える。
+--- lazy トリガーの再登録は行わない (autocmd 等が二重登録になるため、変更は再起動で反映)
+---@param p table
+local refresh_spec = function(p)
+	if not p.spec_module then
+		return
+	end
+	package.loaded[p.spec_module] = nil
+	local ok, value = pcall(require, p.spec_module)
+	if not ok then
+		vim.notify(('hako: spec ファイル %s を読めません: %s'):format(p.spec_module, value), vim.log.levels.ERROR)
+		return
+	end
+	local raws = {}
+	if not pcall(spec_mod.collect_specs, value, raws) then
+		return
+	end
+	for _, raw in ipairs(raws) do
+		local ok2, fresh = pcall(spec_mod.normalize, raw)
+		if ok2 and fresh.name == p.name then
+			-- 振る舞いだけ差し替える。名前・dir・読み込み状態は保持する
+			p.conf = fresh.conf
+			p.build = fresh.build
+			p.depends = fresh.depends
+			return
+		end
+	end
+end
+
+--- 再読みするクラスタを依存 → 自分 → 読み込み済みの被依存 の順で作る
+---@param p table
+---@return table[]
+local reload_order = function(p)
+	local order = {}
+	local seen = {}
+	local function add(pl)
+		if seen[pl.name] then
+			return
+		end
+		seen[pl.name] = true
+		table.insert(order, pl)
+	end
+	local function collect_deps(pl)
+		for _, dep in ipairs(pl.depends) do
+			local d = registry.get(dep)
+			if d and not seen[d.name] then
+				collect_deps(d)
+				add(d)
+			end
+		end
+	end
+	collect_deps(p)
+	add(p)
+	local function collect_loaded_dependents(pl)
+		-- depends で自分に依存しているプラグイン (読み込み済み) も一緒にリロードする
+		for _, w in ipairs(registry.list) do
+			if w.loaded and not seen[w.name] and vim.list_contains(w.depends, pl.name) then
+				collect_loaded_dependents(w)
+				add(w)
+			end
+		end
+		-- lazy.source で自分を待っているプラグインも同様
+		for _, waiter in ipairs(pl.loaded_by) do
+			local w = registry.get(waiter)
+			if w and w.loaded and not seen[w.name] then
+				collect_loaded_dependents(w)
+				add(w)
+			end
+		end
+	end
+	collect_loaded_dependents(p)
+	return order
+end
+
+--- 1 プラグインを読み込み直す。関係するクラスタ (依存 → 自分 → 読み込み済みの
+--- 被依存) の spec 定義を spec ファイルから読み込み直してから、まとめてリロードする。
+--- lua の require キャッシュも外すので plugin 開発の確認に使える
 ---@param name string
 M.reload = function(name)
 	local p = registry.get(name)
@@ -364,27 +450,33 @@ M.reload = function(name)
 		vim.notify(('hako: %s はインストールされていません'):format(name), vim.log.levels.WARN)
 		return
 	end
-	p.load_error = nil
-	if p.loaded then
-		-- rtp に載った状態は維持しつつ、require キャッシュと plugin/ を読み直す
-		loader.clear_lua_cache(p)
-		loader.source_plugin_files(p)
-		if p.conf then
-			local ok, err = pcall(p.conf)
-			if not ok then
-				vim.notify(('hako: %s の conf でエラー: %s'):format(p.name, err), vim.log.levels.ERROR)
-				p.load_error = tostring(err)
+	local order = reload_order(p)
+	for _, m in ipairs(order) do
+		refresh_spec(m)
+	end
+	for _, m in ipairs(order) do
+		m.load_error = nil
+		if m.loaded then
+			-- rtp に載った状態は維持しつつ、require キャッシュと plugin/ を読み直す
+			loader.clear_lua_cache(m)
+			loader.source_plugin_files(m)
+			if m.conf then
+				local ok, err = pcall(m.conf)
+				if not ok then
+					vim.notify(('hako: %s の conf でエラー: %s'):format(m.name, err), vim.log.levels.ERROR)
+					m.load_error = tostring(err)
+				end
 			end
+			m.reason = m.reason or 'reload'
+		else
+			loader.load(m, 'reload')
 		end
-		p.reason = p.reason or 'reload'
-	else
-		loader.load(p, 'reload')
+		loader.ensure_helptags(m)
 	end
 	-- ftdetect/ftplugin を現在のバッファに適用し直す
 	if vim.bo.filetype ~= '' then
 		pcall(vim.api.nvim_exec_autocmds, 'FileType', { buffer = 0 })
 	end
-	loader.ensure_helptags(p)
 end
 
 --- status 表示用の行データ
