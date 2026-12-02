@@ -21,13 +21,9 @@ M.setup = function(hako)
 		end
 	end, { nargs = '?', complete = plugin_names, desc = 'hako: 読み込み状態を表示する' })
 
-	vim.api.nvim_create_user_command('HakoLoad', function(o)
-		hako.load(o.args, 'command')
-	end, { nargs = 1, complete = plugin_names, desc = 'hako: 遅延プラグインを読み込む' })
-
 	vim.api.nvim_create_user_command('HakoReload', function(o)
 		hako.reload(o.args)
-	end, { nargs = 1, complete = plugin_names, desc = 'hako: プラグインを読み込み直す' })
+	end, { nargs = 1, complete = plugin_names, desc = 'hako: プラグインを読み込み直す (未読み込みなら読み込む)' })
 
 	vim.api.nvim_create_user_command('HakoInstall', function(o)
 		hako.install(o.fargs)

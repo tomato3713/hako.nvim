@@ -387,12 +387,6 @@ M.reload = function(name)
 	loader.ensure_helptags(p)
 end
 
----@param name_or_plugin table|string
----@param reason? string
-M.load = function(name_or_plugin, reason)
-	loader.load(name_or_plugin, reason)
-end
-
 --- status 表示用の行データ
 ---@return table[]
 M.status = function()

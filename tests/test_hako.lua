@@ -279,9 +279,9 @@ T_child['lazy']['event トリガーで読み込まれる'] = function()
 	eq(fix_loaded(), 1)
 end
 
-T_child['lazy']['HakoLoad で手動読み込みできる'] = function()
+T_child['lazy']['HakoReload で未読み込みのプラグインを読み込める'] = function()
 	child_setup('{ { path = _G.fixture, lazy = true } }')
-	child.cmd('HakoLoad ' .. fixture_name())
+	child.cmd('HakoReload ' .. fixture_name())
 	eq(fix_loaded(), 1)
 end
 
@@ -289,7 +289,7 @@ T_child['lazy']['depends は読み込む前に解決される'] = function()
 	child_setup(
 		'{ { path = _G.fixture, name = "dep-a", lazy = true }, { path = _G.fixture, name = "dep-b", depends = "dep-a", lazy = true } }'
 	)
-	child.cmd('HakoLoad dep-b')
+	child.cmd('HakoReload dep-b')
 	eq(child.lua_get([[require('hako.registry').get("dep-a").loaded]]), true)
 	eq(child.lua_get([[require('hako.registry').get("dep-b").loaded]]), true)
 end
@@ -298,7 +298,7 @@ T_child['reload'] = MiniTest.new_set()
 
 T_child['reload']['plugin/ を読み直し require キャッシュを外す'] = function()
 	child_setup('{ { path = _G.fixture, lazy = true } }')
-	child.cmd('HakoLoad ' .. fixture_name())
+	child.cmd('HakoReload ' .. fixture_name())
 	eq(fix_loaded(), 1)
 	-- 一度 require してから書き換え、reload でキャッシュが外れたか確かめる
 	child.lua([[require('fixturemod').n = 99]])

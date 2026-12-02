@@ -81,7 +81,6 @@ require するのが安全。
 コマンド							*hako-commands*
 
 :HakoStatus [name]	読み込み状態の一覧を開く。name を渡すと詳細を表示
-:HakoLoad {name}		遅延プラグインを読み込む
 :HakoReload {name}	プラグインを読み込み直す。plugin/ の再読み込み、
 			lua の require キャッシュ解除、現在のバッファへの
 			ftplugin 適用し直しを行う

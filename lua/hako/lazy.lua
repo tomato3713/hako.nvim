@@ -46,7 +46,7 @@ local parse_keys = function(k)
 	error('hako: lazy.keys の要素は文字列か { keys, mode = ... } で指定してください')
 end
 
---- 遅延トリガーを登録する。1 つも無い lazy (lazy = true) は :HakoLoad での手動読み込み専用
+--- 遅延トリガーを登録する。1 つも無い lazy (lazy = true) は :HakoReload での手動読み込み専用
 ---@param p table
 M.register = function(p)
 	if not p.lazy then

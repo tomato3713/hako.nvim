@@ -44,7 +44,6 @@ return {
 | コマンド | 説明 |
 |---|---|
 | `:HakoStatus [name]` | 読み込み状態の一覧を開く |
-| `:HakoLoad {name}` | 遅延プラグインを読み込む |
 | `:HakoReload {name}` | プラグインを読み込み直す |
 | `:HakoInstall [names...]` | 未インストールのプラグインを入れる |
 | `:HakoUpdate [--no-lockfile-update] [names...]` | 最新に更新し lockfile を書き直す |
