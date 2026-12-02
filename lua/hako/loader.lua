@@ -171,11 +171,12 @@ M.load = function(target, reason, opts)
 	end
 	local stack = {}
 	local function load_inner(pl, why)
-		if pl.loaded then
+		-- 読み込み済み・読み込み中 (祖先) は何もしない。
+		-- depends と lazy.source が同じ関係を二重に指すと循環になるが、
+		-- 依存優先の深さ順で決まった順に読めるため、エラーにはしない
+		-- (循環そのものは :HakoGraph で可視化する)
+		if pl.loaded or stack[pl.name] then
 			return
-		end
-		if stack[pl.name] then
-			error('hako: 依存関係が循環しています: ' .. pl.name)
 		end
 		stack[pl.name] = true
 		for _, dep in ipairs(pl.depends) do

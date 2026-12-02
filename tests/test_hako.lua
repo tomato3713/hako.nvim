@@ -342,6 +342,16 @@ T_child['lazy']['depends は読み込む前に解決される'] = function()
 	eq(child.lua_get([[require('hako.registry').get("dep-b").loaded]]), true)
 end
 
+T_child['lazy']['depends と lazy.source が同じ関係を指しても読める'] = function()
+	-- dein 時代の spec にあった形: vsnip depends fs + fs の lazy.source = vsnip
+	child_setup(
+		'{ { path = _G.fixture, name = "vsnip", lazy = true, depends = "fs" }, { path = _G.fixture, name = "fs", lazy = { source = "vsnip" } } }'
+	)
+	child.cmd('HakoReload vsnip')
+	eq(child.lua_get([[require('hako.registry').get("vsnip").loaded]]), true)
+	eq(child.lua_get([[require('hako.registry').get("fs").loaded]]), true)
+end
+
 T_child['reload'] = MiniTest.new_set()
 
 T_child['reload']['plugin/ を読み直し require キャッシュを外す'] = function()
