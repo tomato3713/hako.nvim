@@ -4,16 +4,29 @@
 
 Windows / macOS / Linux で動作する。依存は git のみ。
 
-## 特徴
+## 仕組み
 
-- プラグインはフル URL かローカルパスで指定する (spec は Lua で書く)
-- `cmd` / `ft` / `event` / `keys` / `source` による遅延ロード
-- lockfile (`branch` + SHA) をバージョンの SSoT に。固定やロールバックも lockfile 編集で
-- 読み込み状態の一覧表示 (`:HakoStatus`) と個別再読み込み (`:HakoReload`)
-- 未読み込みのプラグインも含め、全プラグインのヘルプを `:h` で読める
-- `:checkhealth hako` での動作確認
+3 つの層があり、依存は一方通行。バージョンの SSoT は lockfile。
+
+```text
+lua/spec/*.lua        プラグインの存在と振る舞い (lazy / conf / build)
+      │ :HakoInstall が lockfile に登録
+      ▼
+hako-lock.json        バージョンの SSoT (git で共有)
+      entry = { branch?, sha }
+        branch あり → 追跡中 (:HakoUpdate が origin/branch へ前進、Renovate も監視)
+        branch なし → 固定 (:HakoUpdate も Renovate も対象外)
+      │ :HakoRestore が適用
+      ▼
+実機 (stdpath('data')/hako/)   lockfile の通りに再現された状態
+```
+
+- lockfile を書くコマンドは 2 つだけ: `:HakoUpdate`(前進)と `:HakoInstall`(新規登録)
+- 固定・ロールバック・追跡再開は lockfile を手で編集して `:HakoRestore`
 
 ## 使い方
+
+### セットアップ
 
 `lua/spec/*.lua` にプラグインを書いて、init.lua から setup を呼ぶ。
 
@@ -37,22 +50,60 @@ return {
 }
 ```
 
-詳細は `:h hako`。
+初回起動でクローンと lockfile の作成が済む。詳細は `:h hako`。
+
+### 日々の更新
+
+```text
+1. :HakoUpdate         追跡中のプラグインを branch 先まで進め、lockfile を書き直す
+2. 動作確認             駄目なら :HakoRestore で元に戻る
+3. dotfiles をコミット  lockfile ごと
+```
+
+特定のプラグインだけ試すときは `:HakoUpdate --no-lockfile-update <name>`。
+lockfile が変わらないので、駄目なら `:HakoRestore`、気に入ればもう一度 `:HakoUpdate`。
+
+### 別マシンとの同期
+
+```text
+git pull → :HakoRestore
+```
+
+### プラグインの追加・削除
+
+- 追加: spec に書く → `:HakoInstall` (クローン + lockfile に登録) → コミット
+- 削除: spec から消す → `:HakoClean!`
+
+### 固定 / ロールバック / 追跡再開
+
+lockfile を手で編集して `:HakoRestore`。
+
+| やりたいこと | lockfile の編集 |
+|---|---|
+| 固定する (更新対象外にする) | `"branch"` を消す |
+| ロールバック | `"sha"` を戻す |
+| 追跡を再開 | `"branch"` を戻す |
+
+### 動作確認
+
+- `:HakoStatus` — 一覧。遅延ロードのきっかけと所要時間が見える
+- `:HakoReload {name}` — 開発中の再読み込み (未読み込みなら読み込む)
+- `:checkhealth hako` — git・保存先・lockfile との整合を確認
 
 ## コマンド
 
-| コマンド | 説明 |
-|---|---|
-| `:HakoStatus [name]` | 読み込み状態の一覧を開く |
-| `:HakoReload {name}` | プラグインを読み込み直す |
-| `:HakoInstall [names...]` | 未インストールのプラグインを入れる |
-| `:HakoUpdate [--no-lockfile-update] [names...]` | 最新に更新し lockfile を書き直す |
-| `:HakoRestore [names...]` | lockfile のバージョンに揃える |
-| `:HakoClean[!]` | spec に無いプラグインを消す (! で実行) |
+| コマンド | 説明 | lockfile |
+|---|---|---|
+| `:HakoStatus [name]` | 読み込み状態の一覧を開く | 読むだけ |
+| `:HakoReload {name}` | 読み込み直す (未読み込みなら読み込む) | 読むだけ |
+| `:HakoInstall [names...]` | 未インストールのプラグインを入れる | 新規エントリを追加 |
+| `:HakoUpdate [--no-lockfile-update] [names...]` | 追跡中の branch 先まで進める | 進めた分だけ書き換え |
+| `:HakoRestore [names...]` | lockfile の通りに揃える | 読むだけ |
+| `:HakoClean[!]` | spec に無いプラグインを消す (! で実行) | 読むだけ |
 
 ## Renovate 連携
 
-lockfile の SHA 更新を Renovate に任せられる。
+追跡中の lockfile エントリの SHA 更新を Renovate に任せられる。
 renovate.json に 1 行足すだけ。
 
 ```json
@@ -61,9 +112,8 @@ renovate.json に 1 行足すだけ。
 }
 ```
 
-- lockfile の SHA は各リポジトリのブランチ最新に追従し、**1 PR にまとめて**提案される。マージ後に `:HakoRestore` で適用する (branch を持つ全エントリが対象。固定エントリは対象外)
-- spec のタグ固定はプラグインごとの個別 PR になる
-- `rev = 'main'` (ブランチ追従) は更新の必要がないため対象外
+- 更新は **1 PR にまとめて**提案される。マージ後に `:HakoRestore` で適用する
+- 固定 (branch 無し) のエントリは対象外
 
 `default.json` は生成物である (SSoT)。lockfile の行フォーマットの定義は `lua/hako/lock.lua` の `M.FIELDS`、生成器は `lua/hako/renovate.lua`。変更後は `nvim -l scripts/gen-renovate.lua` で再生成する (テストが drift を検出する)。
 
