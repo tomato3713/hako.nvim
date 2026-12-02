@@ -6,8 +6,16 @@ local M = {}
 
 local marks = { loaded = '●', lazy = '○', error = '×' }
 
+local box_str = function(name)
+	return '[ ' .. name .. ' ]'
+end
+
+local box_center = function(name)
+	return math.floor(#box_str(name) / 2)
+end
+
 --- X の読み込みの次に読まれるもの (X が依存しているもの + X に合わせて読まれる
---- lazy.source の対象)。レイアウトではこの方向を下向きの矢印にする
+--- lazy.source の対象)。グラフではこの方向を下向きの矢印にする
 ---@param name string
 ---@return string[]
 local outgoing_of = function(name)
@@ -17,11 +25,15 @@ local outgoing_of = function(name)
 	end
 	local set = {}
 	for _, d in ipairs(p.depends) do
-		set[d] = true
+		if d ~= name then
+			set[d] = true
+		end
 	end
 	if p.lazy then
 		for _, s in ipairs(p.lazy.source) do
-			set[s] = true
+			if s ~= name then
+				set[s] = true
+			end
 		end
 	end
 	local names = vim.tbl_keys(set)
@@ -71,7 +83,7 @@ local has_cycle = function()
 	return false
 end
 
---- 読み込み順 (依存が上、依存する側が下) に並べる。循環は DFS で壊す
+--- 読み込み順 (依存が上) に並べる。循環は DFS で壊す
 ---@param names string[]
 ---@return string[]
 local topo_sort = function(names)
@@ -97,157 +109,165 @@ local topo_sort = function(names)
 	return order
 end
 
----@param p table
----@return string
-local line_mark = function(p)
-	return marks[p.broken and 'error' or status.state(p)]
-end
-
---- ノード集合を 2D キャンバス (上 = 依存される側) にレイアウトする。
---- 箱は [ 名前 ]、依存の矢印は右側のレールを経由して配線する
----@param node_names string[] 描画するノード名 (重複なきよう呼び出し側で絞る)
+--- 1 成分のグラフを 2D キャンバス (箱 + 配線された矢印) に描く
+---@param names string[] 成分のノード名
 ---@return string[]
-local render_grid = function(node_names)
-	local order = topo_sort(node_names)
-	local placed = {} -- name → { y, box_end }
-	local cells = {} -- 'y:x' → 文字
-	local max_x = 0
-	local put = function(y, x, ch)
-		cells[y .. ':' .. x] = ch
-		max_x = math.max(max_x, x)
-	end
-	local get = function(y, x)
-		return cells[y .. ':' .. x]
-	end
+local render_component = function(names)
+	local order = topo_sort(names)
 
-	-- 1) 箱を縦に並べる
-	local cursor = 1
+	-- 行割り当て: 1 ノード = 箱行 + 矢頭/レール行
+	local y = {}
+	local row = 1
 	for _, name in ipairs(order) do
-		local box = '[ ' .. name .. ' ]'
-		for i = 1, #box do
-			put(cursor, i - 1, box:sub(i, i))
-		end
-		placed[name] = { y = cursor, box_end = #box - 1 }
-		cursor = cursor + 2 -- 箱 + 間隔
+		y[name] = row
+		row = row + 2
 	end
 
-	-- 2) エンドポイントが揃った依存の矢印を集める (循環で上向きになるものも含む)
-	local edges = {}
-	for _, name in ipairs(order) do
-		local from = placed[name]
-		for _, d in ipairs(outgoing_of(name)) do
-			local to = placed[d]
-			if to and to.y ~= from.y then
-				table.insert(edges, { from_y = from.y, from_end = from.box_end, to_name = d, to = to })
-			end
-		end
-	end
-	table.sort(edges, function(a, b)
-		return math.min(a.from_y, a.to.y) < math.min(b.from_y, b.to.y)
-	end)
-
-	-- 3) 同一ソースの矢印をまとめたレールを 1 本ずつ右側に配線する
+	-- レール: ソースごとに 1 本。列はスパン内の箱の右端 + 2、
+	-- 重なるレールとは離す (入れ子のレールは右へ積み重なる)
 	local rails = {}
-	local by_source = {}
-	for _, e in ipairs(edges) do
-		by_source[e.from_y] = by_source[e.from_y] or {}
-		table.insert(by_source[e.from_y], e)
-	end
-	for src_y, list in pairs(by_source) do
-		table.sort(list, function(a, b)
-			return a.to.y < b.to.y
+	local max_right = 0
+	for _, name in ipairs(order) do
+		local targets = {}
+		for _, d in ipairs(outgoing_of(name)) do
+			if y[d] then
+				table.insert(targets, { name = d, yy = y[d] })
+			end
+		end
+		table.sort(targets, function(a, b)
+			return a.yy < b.yy
 		end)
-		local top, bottom = list[1].to.y, list[#list].to.y
-		if src_y < top then
-			top = src_y
-		end
-		if src_y > bottom then
-			bottom = src_y
-		end
-		-- レールの列位置: スパン内の箱の右端 + 2、重なる既存レールとは 2 以上離す
-		local col = 0
-		for y = top, bottom do
-			for _, pl in pairs(placed) do
-				if pl.y == y then
-					col = math.max(col, pl.box_end + 2)
+		if #targets > 0 then
+			local span_top = y[name]
+			local span_bottom = y[name]
+			for _, t in ipairs(targets) do
+				span_top = math.min(span_top, t.yy)
+				span_bottom = math.max(span_bottom, t.yy)
+			end
+			local clearance = 0
+			for yy = span_top, span_bottom do
+				for _, nm in ipairs(order) do
+					if y[nm] == yy then
+						clearance = math.max(clearance, #box_str(nm) + 2)
+					end
 				end
 			end
-		end
-		local clash = true
-		while clash do
-			clash = false
-			for _, r in ipairs(rails) do
-				local overlap = not (bottom < r.y1 or top > r.y2)
-				if overlap and math.abs(r.col - col) < 2 then
-					col = math.max(r.col, col) + 2
-					clash = true
-				end
+			local col = math.max(clearance, max_right + 2)
+			max_right = math.max(max_right, col)
+			for i, t in ipairs(targets) do
+				t.branch = (i == #targets) and '┘' or '┬'
 			end
-		end
-		table.insert(rails, { col = col, y1 = top, y2 = bottom })
-		for _, e in ipairs(list) do
-			e.col = col
-			e.last = nil
-		end
-		list[#list].last = true -- 最後の target は └ で受ける
-	end
-
-	-- 4) レールと矢印を描く。空きセルだけ塗る (既存の矢印・罫線を壊さない)
-	local draw = function(y, x, ch)
-		if get(y, x) == nil then
-			put(y, x, ch)
-		end
-	end
-	for src_y, list in pairs(by_source) do
-		local downward = src_y <= list[1].to.y
-		for _, e in ipairs(list) do
-			local col = e.col
-			if downward then
-				-- ソース (上) から右に出て、下へ、target (下) で左に曲がって ←
-				for x = e.from_end + 1, col - 1 do
-					draw(src_y, x, '─')
-				end
-				draw(src_y, col, '┐')
-				for y = src_y + 1, e.to.y - 1 do
-					draw(y, col, '│')
-				end
-				-- ターゲット行: rail から左へ矢印 (rail の最後なら └ で受ける)。
-				-- 矢頭は意味の中核なので既存の線があっても上書きする
-				draw(e.to.y, col, e.last and '└' or '├')
-				for x = col + 1, e.to.box_end do
-					draw(e.to.y, x, '─')
-				end
-				put(e.to.y, e.to.box_end + 1, '←')
-			else
-				-- 上向き (循環): ソース (下) から上の target へ
-				for x = e.from_end + 1, col - 1 do
-					draw(src_y, x, '─')
-				end
-				draw(src_y, col, '┘')
-				for y = e.to.y + 1, src_y - 1 do
-					draw(y, col, '│')
-				end
-				draw(e.to.y, col, '┌')
-				for x = col + 1, e.to.box_end do
-					draw(e.to.y, x, '─')
-				end
-				put(e.to.y, e.to.box_end + 1, '←')
-			end
+			table.insert(rails, { col = col, from = name, from_y = y[name], targets = targets })
 		end
 	end
 
-	-- 5) グリッドを行文字列にする
+	-- キャンバス
+	local cells = {}
+	local max_x = 0
+	local put = function(yy, xx, ch)
+		cells[yy .. ':' .. xx] = ch
+		max_x = math.max(max_x, xx)
+	end
+	local get = function(yy, xx)
+		return cells[yy .. ':' .. xx]
+	end
+	local draw = function(yy, xx, ch)
+		-- 空きセルだけ塗る (既存の矢頭や罫線を壊さない)
+		if get(yy, xx) == nil then
+			put(yy, xx, ch)
+		end
+	end
+
+	for _, name in ipairs(order) do
+		local box = box_str(name)
+		for i = 1, #box do
+			put(y[name], i - 1, box:sub(i, i))
+		end
+	end
+
+	-- レールと矢印を描く。空きセルだけ塗る (既存の線を壊さない)。
+	-- 矢頭 (↓ / ←) だけは意味の中核なので最後に強制描画する
+	for _, r in ipairs(rails) do
+		local col = r.col
+		local from_y = r.from_y
+		-- ソース行: 箱から右へ出る
+		for x = #box_str(r.from) + 1, col - 1 do
+			draw(r.from_y, x, '─')
+		end
+		for _, t in ipairs(r.targets) do
+			if t.yy > from_y then
+				-- 下向き: 縦線を下へ
+				for yy = from_y + 1, t.yy - 1 do
+					draw(yy, col, '│')
+				end
+				-- ターゲット行: rail から左へ ─、箱の真上へ ↓
+				draw(t.yy - 1, col, t.branch)
+				for x = box_center(t.name) + 1, col - 1 do
+					draw(t.yy - 1, x, '─')
+				end
+				put(t.yy - 1, box_center(t.name), '↓')
+			elseif t.yy < from_y then
+				-- 上向き (循環): 縦線を上へ、target の箱の右側から ←
+				for yy = t.yy + 1, from_y - 1 do
+					draw(yy, col, '│')
+				end
+				draw(t.yy, col, '┐')
+				for x = #box_str(t.name) + 1, col - 1 do
+					draw(t.yy, x, '─')
+				end
+				put(t.yy, #box_str(t.name), '←')
+			end
+		end
+	end
+
+	-- グリッド → 行
 	local out = {}
-	for y = 1, cursor - 2 do
-		local row = {}
-		for x = 0, max_x do
-			row[x + 1] = cells[y .. ':' .. x] or ' '
+	for yy = 1, row - 2 do
+		local line = {}
+		for xx = 0, max_x do
+			line[xx + 1] = cells[yy .. ':' .. xx] or ' '
 		end
-		local s = table.concat(row)
-		local trimmed = s:gsub('%s+$', '')
-		table.insert(out, trimmed)
+		table.insert(out, (table.concat(line):gsub('%s+$', '')))
 	end
 	return out
+end
+
+--- 連結成分に分解する (辺の向きは問わない)
+---@return string[][] name の配列ごと
+local components = function()
+	local visited = {}
+	local comps = {}
+	for _, p in ipairs(registry.list) do
+		if not visited[p.name] then
+			local comp = {}
+			local queue = { p.name }
+			visited[p.name] = true
+			while #queue > 0 do
+				local n = table.remove(queue)
+				table.insert(comp, n)
+				for _, d in ipairs(outgoing_of(n)) do
+					if registry.get(d) and not visited[d] then
+						visited[d] = true
+						table.insert(queue, d)
+					end
+				end
+				for _, w in ipairs(incoming_of(n)) do
+					if registry.get(w) and not visited[w] then
+						visited[w] = true
+						table.insert(queue, w)
+					end
+				end
+				for _, q in ipairs(registry.list) do
+					if not visited[q.name] and vim.list_contains(q.depends, n) then
+						visited[q.name] = true
+						table.insert(queue, q.name)
+					end
+				end
+			end
+			table.insert(comps, comp)
+		end
+	end
+	return comps
 end
 
 --- focus のクラスタ (自分 + 依存 + 被依存を辿った集合) を集める
@@ -281,7 +301,7 @@ local cluster_of = function(focus)
 	return vim.tbl_keys(set)
 end
 
---- 依存関係のグラフを行の配列で返す。focus を渡すと関係する部分だけに絞る
+--- 依存関係のグラフを行の配列で返す。focus を渡すとそのクラスタだけ描く
 ---@param focus? string
 ---@return string[]
 M.lines = function(focus)
@@ -289,12 +309,39 @@ M.lines = function(focus)
 	for _, p in ipairs(registry.list) do
 		edges = edges + #outgoing_of(p.name)
 	end
-	local summary = ('%d plugins / %d edges / 循環: %s'):format(#registry.list, edges, has_cycle() and 'あり' or 'なし')
-	local node_names = focus and cluster_of(focus) or vim.tbl_map(function(p)
-		return p.name
-	end, registry.list)
-	local lines = { (' hako: %s'):format(summary), '' }
-	vim.list_extend(lines, render_grid(node_names))
+	local lines = { (' hako: %d plugins / %d edges / 循環: %s'):format(#registry.list, edges, has_cycle() and 'あり' or 'なし'), '' }
+
+	if focus then
+		vim.list_extend(lines, render_component(cluster_of(focus)))
+		return lines
+	end
+
+	-- 連結成分ごとに描く (大きい成分が先)。単独ノードはコンパクトに列挙
+	local comps = components()
+	table.sort(comps, function(a, b)
+		return #a > #b
+	end)
+	local singletons = {}
+	for _, comp in ipairs(comps) do
+		if #comp == 1 then
+			table.insert(singletons, comp[1])
+		else
+			vim.list_extend(lines, render_component(comp))
+			table.insert(lines, '')
+		end
+	end
+	if #singletons > 0 then
+		table.sort(singletons)
+		table.insert(lines, '依存の無いプラグイン:')
+		local row = { '  ' }
+		for i, name in ipairs(singletons) do
+			table.insert(row, box_str(name))
+			if i % 3 == 0 or i == #singletons then
+				table.insert(lines, table.concat(row, ' '))
+				row = { '  ' }
+			end
+		end
+	end
 	return lines
 end
 

@@ -189,9 +189,9 @@ T['graph']['循環は上向きの矢印で表れる'] = function()
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/loop-b', name = 'loop-b', depends = 'loop-a' }))
 	local lines = graph.lines()
 	eq(lines[1]:find('循環: あり', 1, true) ~= nil, true)
-	-- 相互の矢印 (←) が 2 本引かれる
+	-- 相互の矢印 (loop-a への ↓ と loop-b への ←) が引かれる
 	local arrows = vim.iter(lines):filter(function(l)
-		return l:find('←', 1, true) ~= nil
+		return l:find('←', 1, true) ~= nil or l:find('↓', 1, true) ~= nil
 	end):totable()
 	eq(#arrows, 2)
 end
@@ -214,8 +214,8 @@ end
 
 T['graph']['依存の無いプラグインも描かれる'] = function()
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/solo', name = 'solo' }))
-	local lines = graph.lines()
-	eq(vim.list_contains(lines, '[ solo ]'), true)
+	local joined = table.concat(graph.lines(), '\n')
+	eq(joined:find('[ solo ]', 1, true) ~= nil, true)
 end
 
 T['graph']['focus で関係するクラスタに絞り込める'] = function()
