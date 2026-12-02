@@ -71,10 +71,6 @@ M.setup = function(hako)
 		hako.restore(o.fargs)
 	end, { nargs = '*', complete = plugin_names, desc = 'hako: lockfile のバージョンに揃える' })
 
-	vim.api.nvim_create_user_command('HakoLock', function()
-		hako.lock()
-	end, { desc = 'hako: 現在のバージョンを lockfile に書き出す' })
-
 	vim.api.nvim_create_user_command('HakoClean', function(o)
 		local doomed = hako.clean(o.bang)
 		if #doomed == 0 then

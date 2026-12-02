@@ -56,7 +56,6 @@ spec の書き方							*hako-spec*
 	  {
 	    'https://github.com/tyru/capture.vim',  -- url か path。1 番目に書ける
 	    name = 'capture.vim',                   -- 名前。省略時は URL 末尾
-	    rev = 'v1.0',                           -- SHA / タグ / ブランチで固定
 	    depends = { 'plenary.nvim' },           -- 先に読むプラグイン
 	    lazy = {                                -- 1 つでも指定すると遅延ロード
 	      cmd = { 'Capture' },                  -- コマンド実行時
@@ -93,8 +92,6 @@ require するのが安全。
 			--no-lockfile-update では lockfile を書き換えない
 :HakoRestore [names...]	インストール済みプラグインを lockfile の
 			バージョンに揃える (|hako-lock|)
-:HakoLock			インストール済みプラグインのバージョンを
-			lockfile に書き出す (|hako-lock|)
 :HakoClean[!]		spec に無いクローン済みプラグインを列挙する。
 			! で削除
 
@@ -130,49 +127,39 @@ require するのが安全。
 ヘルプは遅延プラグインでも読み込み前から使える (|hako-help|)。
 
 ==============================================================================
-バージョン固定						*hako-rev*
-
-`rev` に SHA・タグ・ブランチを書くと、クローン後にそのバージョンへ
-チェックアウトする。:HakoUpdate は rev 固定のプラグインをその rev の
-最新まで追従させ、SHA 固定なら動かさない。
-
-rev は :HakoUpdate が追従する更新チャネルを示すもので、実際にインストール
-されるバージョンの決定は lockfile (|hako-lock|) が行う。lockfile に記録が
-あるときは install / restore とも lockfile の SHA が優先される。
-
-==============================================================================
 lockfile							*hako-lock*
 
-:HakoLock で、インストール済みプラグインの現在のバージョン (SHA) を
-`stdpath('config')/hako-lock.json` に書き出す。dotfiles に入れてコミット
-しておけば、別マシンでも同じバージョンを再現できる。
+lockfile (`stdpath('config')/hako-lock.json`) がバージョンの SSoT である。
+dotfiles に入れてコミットしておけば、別マシンでも同じバージョンを再現できる。
 
 1 エントリは 1 行で、リポジトリパス・ブランチ・SHA を持つ。
 
 	"github.com/lewis6991/gitsigns.nvim": { "branch": "main", "sha": "..." }
 
+- branch があるエントリはそのブランチを追跡する。:HakoUpdate が
+  origin/branch の先頭まで進め、Renovate も監視する
+- branch が無いエントリは固定。:HakoUpdate も Renovate も対象外
+- lockfile を書き換えるのは :HakoUpdate (進めたエントリだけ) と
+  :HakoInstall (新規追加の登録) だけ。手で編集してもよい
+
 Renovate 連携: renovate.json に
-`"extends": ["github>tomato3713/hako.nvim"]` を足すと、lockfile の SHA
-更新 (1 PR にまとまる) と spec のタグ固定 (rev = 'v1.2.3') を自動で PR
-してくれる。マージ後に :HakoRestore で適用する。rev をブランチ ('main')
-で追従させているプラグインは更新の必要がないため対象外。
+`"extends": ["github>tomato3713/hako.nvim"]` を足すと、追跡中の
+lockfile エントリの SHA 更新を 1 PR にまとめて提案してくれる。
+マージ後に :HakoRestore で適用する。固定 (branch 無し) は対象外。
 
 default.json は生成物である (SSoT)。行フォーマットの定義は hako-lock の
 FIELDS (lua/hako/lock.lua)、生成器は lua/hako/renovate.lua。
 変更後は scripts/gen-renovate.lua で再生成する (テストが drift を検出する)。
 
 lockfile の読み書きのタイミング:
-- lockfile がバージョンの SSoT。インストール (:HakoInstall) と
-  :HakoRestore は spec の rev より lockfile の SHA を優先する
-- :HakoUpdate は最新に更新した後、lockfile を書き直す。
+- インストール (:HakoInstall) と :HakoRestore は lockfile の SHA を
+  spec より優先して適用する
+- :HakoUpdate は branch 先まで進めた後、lockfile を書き直す。
   バージョンを上げるのは :HakoUpdate だけ
 - :HakoUpdate --no-lockfile-update は lockfile を書き換えない (試してみたい
-  とき)。駄目なら :HakoRestore で戻り、良ければ :HakoLock で固定する
-- :HakoRestore はインストール済みプラグイン (rev 固定も含む) を lockfile の
-  バージョンに戻す。別マシンで dotfiles を pull した後や、更新の取り消しに使う
-- spec の rev は :HakoUpdate が追従する更新チャネル (|hako-rev|)
-- spec.rev を SHA 固定しているとき、lockfile の記録と食い違っていれば
-  起動時と :checkhealth hako で警告する (:HakoUpdate で合わせる)
+  とき)。駄目なら :HakoRestore で戻る
+- 固定・解除・ロールバックは lockfile を手で編集して :HakoRestore する
+  (branch を消す = 固定、SHA を変える = ロールバック、branch を戻す = 追跡再開)
 
 日々の流れの例:
 - 普段のマシン: :HakoUpdate → 動作確認 → dotfiles をコミット

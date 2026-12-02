@@ -19,7 +19,7 @@ local to_list = function(v)
 end
 
 -- プラグイン固有のフィールド。先頭 shorthand と併存していたら「1 プラグインのテーブル」とみなす
-local SPEC_FIELDS = { 'rev', 'depends', 'lazy', 'add', 'conf', 'build' }
+local SPEC_FIELDS = { 'depends', 'lazy', 'add', 'conf', 'build' }
 local has_spec_field = function(t)
 	for _, field in ipairs(SPEC_FIELDS) do
 		if t[field] ~= nil then
@@ -94,7 +94,6 @@ M.normalize = function(raw)
 		error('hako: url か path のどちらかは必須です')
 	end
 	p.name = raw.name or store.plugin_name(p.url or p.path)
-	p.rev = raw.rev
 	p.depends = to_list(raw.depends)
 	p.add = raw.add
 	p.conf = raw.conf

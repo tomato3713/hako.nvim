@@ -12,17 +12,6 @@
 			"packageNameTemplate": "https://github.com/{{{depName}}}",
 			"datasourceTemplate": "git-refs",
 			"versioningTemplate": "git"
-		},
-		{
-			"customType": "regex",
-			"description": "lua/spec/*.lua: rev をタグ (v1.2.3 / 2.0.0 形式) で固定している依存。ブランチ名や SHA 固定は対象外",
-			"managerFilePatterns": ["/lua/spec/[^/]+\\.lua$/"],
-			"matchStrings": [
-				"'https://github\\.com/(?<depName>[^'\\n/]+/[^'\\n/]+)',[ \\t]*rev[ \\t]*=[ \\t]*['\"](?<currentValue>v?\\d+(?:\\.\\d+)+[-.\\w]*)['\"]",
-				"\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*?'https://github\\.com/(?<depName>[^'\\n/]+/[^'\\n/]+)'[^{}\\n]*\\n(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*?rev[ \\t]*=[ \\t]*['\"](?<currentValue>v?\\d+(?:\\.\\d+)+[-.\\w]*)['\"]"
-			],
-			"datasourceTemplate": "github-tags",
-			"versioningTemplate": "semver-coerced"
 		}
 	],
 	"packageRules": [

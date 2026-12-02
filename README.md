@@ -8,7 +8,7 @@ Windows / macOS / Linux で動作する。依存は git のみ。
 
 - プラグインはフル URL かローカルパスで指定する (spec は Lua で書く)
 - `cmd` / `ft` / `event` / `keys` / `source` による遅延ロード
-- `rev` による SHA・タグ・ブランチ固定と、lockfile によるマシン間の再現
+- lockfile (`branch` + SHA) をバージョンの SSoT に。固定やロールバックも lockfile 編集で
 - 読み込み状態の一覧表示 (`:HakoStatus`) と個別再読み込み (`:HakoReload`)
 - 未読み込みのプラグインも含め、全プラグインのヘルプを `:h` で読める
 - `:checkhealth hako` での動作確認
@@ -32,7 +32,6 @@ return {
 	},
 	{
 		'https://github.com/nvim-treesitter/nvim-treesitter',
-		rev = 'main',        -- SHA・タグ・ブランチで固定
 		build = 'TSUpdate',  -- install/update 後に実行
 	},
 }
@@ -50,12 +49,11 @@ return {
 | `:HakoInstall [names...]` | 未インストールのプラグインを入れる |
 | `:HakoUpdate [--no-lockfile-update] [names...]` | 最新に更新し lockfile を書き直す |
 | `:HakoRestore [names...]` | lockfile のバージョンに揃える |
-| `:HakoLock` | 現在のバージョンを lockfile に書き出す |
 | `:HakoClean[!]` | spec に無いプラグインを消す (! で実行) |
 
 ## Renovate 連携
 
-lockfile の SHA 更新と spec のタグ固定 (`rev = 'v1.2.3'`) を Renovate に任せられる。
+lockfile の SHA 更新を Renovate に任せられる。
 renovate.json に 1 行足すだけ。
 
 ```json
@@ -64,7 +62,7 @@ renovate.json に 1 行足すだけ。
 }
 ```
 
-- lockfile の SHA は各リポジトリのブランチ最新に追従し、**1 PR にまとめて**提案される。マージ後に `:HakoRestore` で適用する (**rev 固定も含む全プラグイン**が lockfile に揃う)
+- lockfile の SHA は各リポジトリのブランチ最新に追従し、**1 PR にまとめて**提案される。マージ後に `:HakoRestore` で適用する (branch を持つ全エントリが対象。固定エントリは対象外)
 - spec のタグ固定はプラグインごとの個別 PR になる
 - `rev = 'main'` (ブランチ追従) は更新の必要がないため対象外
 

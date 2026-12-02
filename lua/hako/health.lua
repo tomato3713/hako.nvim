@@ -60,7 +60,7 @@ M.check = function()
 	-- lockfile との整合。 drift しているとマシン間でバージョンがずれる
 	local locked = lock.read()
 	if not locked then
-		vim.health.info('lockfile がありません (:HakoLock で作ると別マシンでバージョンを再現できます)')
+		vim.health.info('lockfile がありません (:HakoUpdate で作ると別マシンでバージョンを再現できます)')
 	else
 		local drift = {}
 		for _, p in ipairs(registry.list) do
@@ -78,11 +78,6 @@ M.check = function()
 		else
 			vim.health.ok('lockfile と一致しています (' .. lock.path() .. ')')
 		end
-	end
-
-	-- spec.rev (SHA 固定) と lockfile の矛盾
-	for _, w in ipairs(lock.check_conflicts(registry.list)) do
-		vim.health.warn('spec.rev と lockfile の矛盾: ' .. w)
 	end
 end
 

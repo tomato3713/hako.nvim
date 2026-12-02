@@ -13,13 +13,6 @@ M.run = function(args, opts)
 	return res.stdout or ''
 end
 
---- rev が SHA っぽい (16進のみ) か。ブランチ・タグと見分けて pull を省くのに使う
----@param rev string
----@return boolean
-M.is_sha = function(rev)
-	return rev:match('^[0-9a-fA-F]+$') ~= nil
-end
-
 --- dir が git リポジトリ (クローン済み) か
 ---@param dir string
 ---@return boolean
@@ -38,7 +31,7 @@ end
 ---@param dir string
 ---@param rev string SHA / タグ / ブランチ
 ---@param branch? string 指定時は -B でブランチに載せたままチェックアウトする。
---- SHA への直接 checkout は detached HEAD になり、:HakoLock が branch を記録できなくなるため
+--- SHA への直接 checkout は detached HEAD になり、lockfile に branch を記録できなくなるため
 M.checkout = function(dir, rev, branch)
 	if branch then
 		M.run({ 'git', '-C', dir, 'checkout', '-B', branch, rev })
@@ -50,39 +43,6 @@ end
 ---@param dir string
 M.fetch = function(dir)
 	M.run({ 'git', '-C', dir, 'fetch', '--tags', '--prune', 'origin' })
-end
-
---- デフォルトブランチの最新に追従する
----@param dir string
-M.pull = function(dir)
-	M.run({ 'git', '-C', dir, 'pull', '--ff-only' })
-end
-
---- rev がローカルブランチとして存在するか
----@param dir string
----@param rev string
----@return boolean
-M.is_branch = function(dir, rev)
-	local res = vim.system({ 'git', '-C', dir, 'rev-parse', '--verify', '--quiet', 'refs/heads/' .. rev }, { text = true }):wait()
-	return res.code == 0
-end
-
---- origin のデフォルトブランチ名。lockfile 揃えで detached になったあとの復帰に使う
----@param dir string
----@return string
-M.default_branch = function(dir)
-	local res = vim.system({ 'git', '-C', dir, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD' }, { text = true }):wait()
-	if res.code == 0 and res.stdout and vim.trim(res.stdout) ~= '' then
-		return (vim.trim(res.stdout):gsub('^origin/', ''))
-	end
-	-- origin/HEAD が無いときは主要な名前を探す
-	for _, b in ipairs({ 'main', 'master' }) do
-		local r = vim.system({ 'git', '-C', dir, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/' .. b }, { text = true }):wait()
-		if r.code == 0 then
-			return b
-		end
-	end
-	return 'main'
 end
 
 --- 現在の HEAD 情報を返す。空リポジトリなど失敗時は nil

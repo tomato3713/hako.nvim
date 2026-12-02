@@ -4,19 +4,12 @@
 -- 変えて scripts/gen-renovate.lua で再生成する。test_hako.lua が生成結果との
 -- 差分 (drift) を CI で検出する
 local lock = require('hako.lock')
-local hako = require('hako')
-
 local M = {}
 
 local str = vim.json.encode
 
--- glob を Renovate の managerFilePatterns 用の正規表現文字列に変換する
-local glob_to_pattern = function(glob)
-	local re = glob:gsub('([%.%$])', '\\%1'):gsub('%*', '[^/]+')
-	return ('/%s$/'):format(re)
-end
-
--- lockfile マネージャー。行フォーマットは lock.lua の M.FIELDS が唯一の定義源
+-- lockfile マネージャー。行フォーマットは lock.lua の M.FIELDS が唯一の定義源。
+-- branch を持つエントリだけが対象 (branch 無し = 固定 は Renovate も対象外)
 local lockfile_manager = function()
 	local lm = lock.renovate_manager()
 	return {
@@ -27,23 +20,6 @@ local lockfile_manager = function()
 		packageNameTemplate = 'https://github.com/{{{depName}}}',
 		datasourceTemplate = 'git-refs',
 		versioningTemplate = 'git',
-	}
-end
-
--- spec のタグ固定 (rev = 'v1.2.3') を解析するマネージャー。
--- spec は自由形式の Lua なので、この正規表現だけは spec の書き方との
--- 契約としてここで手動管理する (lockfile マネージャーのようには生成しない)
-local spec_manager = function()
-	return {
-		customType = 'regex',
-		description = 'lua/spec/*.lua: rev をタグ (v1.2.3 / 2.0.0 形式) で固定している依存。ブランチ名や SHA 固定は対象外',
-		managerFilePatterns = { glob_to_pattern(hako.SPEC_GLOB) },
-		matchStrings = {
-			"'https://github\\.com/(?<depName>[^'\\n/]+/[^'\\n/]+)',[ \\t]*rev[ \\t]*=[ \\t]*['\"](?<currentValue>v?\\d+(?:\\.\\d+)+[-.\\w]*)['\"]",
-			"\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*?'https://github\\.com/(?<depName>[^'\\n/]+/[^'\\n/]+)'[^{}\\n]*\\n(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*?rev[ \\t]*=[ \\t]*['\"](?<currentValue>v?\\d+(?:\\.\\d+)+[-.\\w]*)['\"]",
-		},
-		datasourceTemplate = 'github-tags',
-		versioningTemplate = 'semver-coerced',
 	}
 end
 
@@ -79,7 +55,7 @@ end
 ---@return string
 M.render = function()
 	local managers = {}
-	for _, m in ipairs({ lockfile_manager(), spec_manager() }) do
+	for _, m in ipairs({ lockfile_manager() }) do
 		table.insert(managers, render_manager(m))
 	end
 	local lines = {

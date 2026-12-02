@@ -104,12 +104,11 @@ end
 ---@param locked? table lockfile の内容 { [name] = sha }
 local install_one = function(p, locked)
 	git.clone(p.url, p.dir)
-	-- lockfile がバージョンの SSoT。記録があるときは spec.rev より優先して
-	-- どのマシンでも同じ版を再現する。記録が無いときだけ spec.rev / 最新を使う
+	-- lockfile がバージョンの SSoT。記録があるときはどのマシンでも同じ版を再現する。
+	-- 記録が無い (新規追加など) ときはクローンしたまま (=デフォルトブランチの最新)
 	local entry = locked and lock.entry_for(p, locked) or nil
-	local rev = (entry and entry.sha) or p.rev
-	if rev then
-		git.checkout(p.dir, rev, entry and entry.branch or nil)
+	if entry and entry.sha then
+		git.checkout(p.dir, entry.sha, entry.branch)
 	end
 	-- 起動後の :HakoInstall ならすぐ rtp に載せる。起動中は VimEnter 後にまとめて載る
 	if vim.v.vim_did_enter == 1 then
@@ -117,6 +116,18 @@ local install_one = function(p, locked)
 	end
 	M.run_build(p)
 	loader.ensure_helptags(p)
+	-- 新規追加だけを lockfile に登録する。既存エントリは lockfile が SSoT なので書き換えない
+	if not entry then
+		local head = git.head(p.dir)
+		if head then
+			local current = lock.read() or {}
+			current[store.url_to_relpath(p.url)] = {
+				branch = head.branch ~= 'HEAD' and head.branch or nil,
+				sha = head.full or head.sha,
+			}
+			lock.write(current)
+		end
+	end
 	vim.notify(('hako: installed %s'):format(p.name))
 end
 
@@ -156,38 +167,8 @@ M.install = function(names)
 	end
 end
 
---- インストール済み URL プラグインの現在のバージョンを集めて lockfile に書き込む
----@return table entries
----@return string[] skipped
-local write_lockfile = function()
-	local entries, skipped = {}, {}
-	for _, p in ipairs(registry.list) do
-		if p.url and not p.broken and loader.is_installed(p) then
-			local ok, head = pcall(git.head, p.dir)
-			if ok and head then
-				local branch = head.branch ~= 'HEAD' and head.branch or nil
-				if not branch then
-					-- restore などで detached HEAD になっている。Renovate の比較先を
-					-- 失わないよう、前回の lockfile に記録があればブランチを引き継ぐ
-					local prev = lock.read()
-					local prev_entry = prev and lock.entry_for(p, prev) or nil
-					branch = prev_entry and prev_entry.branch or nil
-				end
-				entries[store.url_to_relpath(p.url)] = {
-					branch = branch,
-					sha = head.full or head.sha,
-				}
-			else
-				table.insert(skipped, p.name)
-			end
-		end
-	end
-	lock.write(entries)
-	return entries, skipped
-end
-
---- URL プラグインを最新に更新し、lockfile を書き直す。
---- spec の rev があるプラグインはその rev に追従する。
+--- URL プラグインを lockfile の branch が指す先まで進め、lockfile を書き直す。
+--- バージョンを上げるのはこのコマンドだけ。branch を持たない (固定の) プラグインは対象外。
 --- bang では lockfile を書き換えない。試して駄目なら :HakoRestore で戻せる
 ---@param names? string[] nil なら全 URL プラグイン
 ---@param no_lock? boolean
@@ -209,75 +190,71 @@ M.update = function(names, no_lock)
 			end
 		end
 	end
+	local locked = lock.read()
 	local ok_n = 0
+	local skipped = 0
 	local failed = {}
+	local advanced = {}
 	for _, p in ipairs(list) do
+		local entry = locked and lock.entry_for(p, locked) or nil
+		-- branch を持たないエントリは固定されているので進めない
 		if not loader.is_installed(p) then
 			vim.notify(('hako: %s は未インストールです (:HakoInstall)'):format(p.name), vim.log.levels.WARN)
+		elseif not entry or not entry.branch then
+			skipped = skipped + 1
 		else
 			local ok, err = pcall(function()
-				if p.rev then
-					git.fetch(p.dir)
-					git.checkout(p.dir, p.rev)
-					-- rev がブランチのときだけ追跡先まで進める。SHA・タグは checkout で十分
-					if git.is_branch(p.dir, p.rev) then
-						git.run({ 'git', '-C', p.dir, 'merge', '--ff-only', 'origin/' .. p.rev })
-					end
-				else
-					git.fetch(p.dir)
-					local head = git.head(p.dir)
-					-- 過去の restore などで detached HEAD になっていることがあるため、その場合はまずブランチへ戻す
-					if head and head.branch ~= 'HEAD' then
-						git.pull(p.dir)
-					else
-						local default = git.default_branch(p.dir)
-						git.run({ 'git', '-C', p.dir, 'checkout', '-B', default, 'origin/' .. default })
-					end
-				end
+				git.fetch(p.dir)
+				-- fetch した origin/<branch> へ -B で揃える。detached や behind でも同じ1経路で進む
+				git.checkout(p.dir, 'origin/' .. entry.branch, entry.branch)
 			end)
 			if ok then
 				M.run_build(p)
 				loader.ensure_helptags(p)
+				advanced[p.name] = true
 				ok_n = ok_n + 1
 			else
 				table.insert(failed, ('%s: %s'):format(p.name, err))
 			end
 		end
 	end
-	local summary = ('hako: updated %d/%d'):format(ok_n, #list)
+	local summary = ('hako: updated %d/%d (固定 %d)'):format(ok_n, #list, skipped)
 	if #failed > 0 then
 		summary = summary .. '\n' .. table.concat(failed, '\n')
 	end
 	if not no_lock and #list > 0 then
-		local ok, revs, skipped = pcall(write_lockfile)
+		-- lockfile の書き換えは「進めたプラグインの SHA 差し替え」のみ。
+		-- 固定や対象外のエントリは触らない (lockfile が SSoT)
+		local current = lock.read() or {}
+		for _, p in ipairs(list) do
+			if advanced[p.name] and loader.is_installed(p) then
+				local head = git.head(p.dir)
+				if head then
+					current[store.url_to_relpath(p.url)] = {
+						branch = head.branch ~= 'HEAD' and head.branch or nil,
+						sha = head.full or head.sha,
+					}
+				end
+			end
+		end
+		local ok, err = pcall(lock.write, current)
 		if ok then
-			summary = summary
-				.. ('\nlockfile を更新しました (%d 件%s)'):format(vim.tbl_count(revs), #skipped > 0 and (', 読めず ' .. #skipped .. ' 件') or '')
+			summary = summary .. ('\nlockfile を更新しました (%d 件)'):format(vim.tbl_count(current))
 		else
-			summary = summary .. '\nlockfile を書き込めませんでした: ' .. tostring(revs)
+			summary = summary .. '\nlockfile を書き込めませんでした: ' .. tostring(err)
 		end
 	end
 	vim.notify(summary)
 end
 
---- インストール済み URL プラグインの現在のバージョンを lockfile に書き出す
-M.lock = function()
-	local revs, skipped = write_lockfile()
-	local msg = ('hako: %d 件を lockfile に書き出しました (%s)'):format(vim.tbl_count(revs), lock.path())
-	if #skipped > 0 then
-		msg = msg .. '\n読めなかった: ' .. table.concat(skipped, ', ')
-	end
-	vim.notify(msg)
-end
-
 --- インストール済みプラグインを lockfile のバージョンに揃える。
---- lockfile がバージョンの SSoT なので spec.rev があるプラグインも対象になる。
+--- lockfile がバージョンの SSoT なので全プラグインが対象になる。
 --- 別マシンで dotfiles を pull した後や、更新の取り消し (ロールバック) に使う
 ---@param names? string[] nil なら全 URL プラグイン
 M.restore = function(names)
 	local locked = lock.read()
 	if not locked then
-		vim.notify('hako: lockfile がありません (:HakoLock で作成できます)', vim.log.levels.WARN)
+		vim.notify('hako: lockfile がありません (:HakoUpdate で作成できます)', vim.log.levels.WARN)
 		return
 	end
 	local targets = {}
@@ -313,9 +290,11 @@ M.restore = function(names)
 					return
 				end
 				local head = git.head(p.dir)
-				-- SHA が違うか detached HEAD (rev 固定チェックアウトの後など) なら合わせ直す
+				-- SHA と (追跡するなら) branch の両方を lockfile 側に揃える。
+				-- branch 無しエントリは detached (=固定) にする
 				local current = head and (head.full or head.sha) or nil
-				if current ~= entry.sha or (head and head.branch == 'HEAD') then
+				local on_branch = head and head.branch ~= 'HEAD' and head.branch or nil
+				if current ~= entry.sha or on_branch ~= entry.branch then
 					git.fetch(p.dir)
 					git.checkout(p.dir, entry.sha, entry.branch)
 					M.run_build(p)
@@ -431,11 +410,6 @@ M.setup = function(opts)
 	store.init(opts.base)
 	lock.init(opts.lockfile)
 	build_registry(opts)
-
-	-- spec.rev (SHA 固定) と lockfile の食い違いがあれば起動時に警告する
-	for _, w in ipairs(lock.check_conflicts(registry.list)) do
-		vim.notify('hako: ' .. w, vim.log.levels.WARN)
-	end
 
 	-- ローカルパスが無いとそのプラグインは読めないので壊れ扱いにする
 	for _, p in ipairs(registry.list) do

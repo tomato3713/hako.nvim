@@ -55,7 +55,6 @@ M.rows = function()
 			kind = p.url and 'git' or 'local',
 			dir = p.dir,
 			triggers = trigger_summary(p.lazy),
-			rev = p.rev,
 			broken = p.broken,
 		}
 		if p.broken then
@@ -88,22 +87,21 @@ M.detail = function(name)
 		('%s  [%s%s]'):format(p.name, p.url and 'git' or 'local', p.broken and ', broken' or ''),
 		('dir: %s'):format(p.dir),
 	}
-	if p.url and p.rev then
-		table.insert(lines, ('rev: %s (固定)'):format(p.rev))
+	local entry = lock.entry_for(p, lock.read())
+	if entry then
+		local label = entry.sha:sub(1, 7)
+		if entry.branch then
+			label = label .. ' (' .. entry.branch .. ')'
+		else
+			label = label .. ' (固定)'
+		end
+		table.insert(lines, ('lock: %s'):format(label))
 	end
 	if p.url and require('hako.git').is_repo(p.dir) then
 		local head = require('hako.git').head(p.dir)
 		if head then
 			table.insert(lines, ('head: %s (%s)'):format(head.sha, head.branch))
 		end
-	end
-	local entry = lock.entry_for(p, lock.read())
-	if entry then
-		local label = entry.sha:sub(1, 7)
-		if entry.branch then
-			label = label .. ' (' .. entry.branch .. ')'
-		end
-		table.insert(lines, ('lock: %s'):format(label))
 	end
 	local triggers = trigger_summary(p.lazy)
 	if triggers ~= '' then
@@ -148,7 +146,7 @@ M.render_lines = function()
 			info = ('lazy  %s'):format(row.triggers)
 		end
 		local kind = row.kind == 'local' and ' [local]' or ''
-		table.insert(lines, (' %s %-30s %s%s'):format(state_marks[row.state], row.name .. kind, info, row.rev and ('  @' .. row.rev) or ''))
+		table.insert(lines, (' %s %-30s %s%s'):format(state_marks[row.state], row.name .. kind, info, ''))
 	end
 	table.insert(lines, '')
 	table.insert(lines, ' <CR>: 詳細  q: 閉じる')

@@ -26,11 +26,8 @@ end
 
 T['git'] = MiniTest.new_set()
 
-T['git']['is_sha は 16 進文字列だけを SHA とみなす'] = function()
-	eq(git.is_sha('abc123'), true)
-	eq(git.is_sha('0123456789abcdef0123456789abcdef01234567'), true)
-	eq(git.is_sha('main'), false)
-	eq(git.is_sha('v1.0'), false)
+T['git']['is_repo は .git の有無を見る'] = function()
+	eq(git.is_repo('/tmp'), false)
 end
 
 T['spec'] = MiniTest.new_set()
@@ -145,27 +142,6 @@ end
 
 T['lock']['ファイルが無ければ nil を返す'] = function()
 	eq(lock.read(), nil)
-end
-
-T['lock']['spec.rev (SHA) と lockfile の食い違いを検出する'] = function()
-	-- 旧形式 (名前基準) のエントリでも検出できる
-	lock.write({ gitfix = 'deadbeef' })
-	local p_sha = spec_mod.normalize({ url = 'https://github.com/a/gitfix', name = 'gitfix', rev = '1234567890abcdef1234567890abcdef12345678' })
-	local warns = lock.check_conflicts({ p_sha })
-	eq(#warns, 1)
-	eq(warns[1]:find('gitfix', 1, true) ~= nil, true)
-	-- v2 (リポジトリパス基準) でも検出できる
-	lock.write({ ['github.com/a/gitfix'] = { branch = 'main', sha = string.rep('f', 40) } })
-	eq(#lock.check_conflicts({ p_sha }), 1)
-	-- 一致していれば警告なし (大文字小文字は問わない)
-	lock.write({ gitfix = '1234567890ABCDEF1234567890ABCDEF12345678' })
-	eq(#lock.check_conflicts({ p_sha }), 0)
-	-- ブランチ固定は移動する前提なので対象外
-	lock.write({ gitfix = 'deadbeef' })
-	local p_branch = spec_mod.normalize({ url = 'https://github.com/a/gitfix', name = 'gitfix', rev = 'main' })
-	eq(#lock.check_conflicts({ p_branch }), 0)
-	-- lockfile に記録がなければ対象外
-	eq(#lock.check_conflicts({ spec_mod.normalize({ url = 'https://github.com/a/other', name = 'other', rev = '1234567890abcdef1234567890abcdef12345678' }) }), 0)
 end
 
 T['renovate'] = MiniTest.new_set()
@@ -393,14 +369,15 @@ T_child['lock']['update は最新に進み lockfile も更新する。! では�
 	child.lua(('_G.url = %q'):format('file://' .. fx.origin))
 	child_setup('{ { url = _G.url, name = "gitfix" } }', 'lockfile = _G.lockfile')
 	eq(child_head('gitfix'), fx.sha1)
-	child.cmd('HakoLock')
+	-- lockfile が無い状態からの HakoUpdate が基線を作る
+	child.cmd('HakoUpdate')
 	local sha2 = fx.commit('v2')
 	child.cmd('HakoUpdate')
 	-- 最新に進み、lockfile も新しいバージョンで書き換わる
 	eq(child_head('gitfix'), sha2)
 	eq(child_lock_sha('gitfix'), sha2)
 	-- bang の代わりに --no-lockfile-update フラグで lockfile を書き換えない
-	child.lua([[require('hako.lock').write({ gitfix = 'old' })]])
+	child.lua([[local p = require('hako.registry').get('gitfix'); require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { branch = 'main', sha = 'old' } })]])
 	child.cmd('HakoUpdate --no-lockfile-update')
 	eq(child_head('gitfix'), sha2)
 	eq(child_lock_sha('gitfix'), 'old')
@@ -411,7 +388,7 @@ T_child['lock']['restore は lockfile のバージョンに戻す'] = function()
 	child.lua(('_G.lockfile = %q'):format(vim.fn.tempname() .. '/lock.json'))
 	child.lua(('_G.url = %q'):format('file://' .. fx.origin))
 	child_setup('{ { url = _G.url, name = "gitfix" } }', 'lockfile = _G.lockfile')
-	child.cmd('HakoLock')
+	child.cmd('HakoUpdate')
 	local sha2 = fx.commit('v2')
 	child.cmd('HakoUpdate')
 	eq(child_head('gitfix'), sha2)
@@ -424,18 +401,29 @@ T_child['lock']['restore は lockfile のバージョンに戻す'] = function()
 	eq(child.lua_get([[require('hako.git').head(require('hako.registry').get('gitfix').dir).branch]]), 'main')
 end
 
-T_child['lock']['lock は detached HEAD でも前回の branch を引き継ぐ'] = function()
+T_child['lock']['lockfile を手で編集して固定/解除できる'] = function()
 	local fx = ensure_git_fixture()
+	local sha2 = fx.commit('v2')
 	child.lua(('_G.lockfile = %q'):format(vim.fn.tempname() .. '/lock.json'))
 	child.lua(('_G.url = %q'):format('file://' .. fx.origin))
 	child_setup('{ { url = _G.url, name = "gitfix" } }', 'lockfile = _G.lockfile')
-	child.cmd('HakoLock')
-	-- restore 相当の SHA への直接 checkout で detached にする
-	child.lua(([[require('hako.git').checkout(require('hako.registry').get('gitfix').dir, '%s')]]):format(fx.sha1))
+	-- HakoUpdate が lockfile を書く唯一のコマンド (基線を作る)
+	child.cmd('HakoUpdate')
+	local baseline = child_lock_sha('gitfix')
+	-- lockfile から branch を消すと固定になり、restore で detached にできる
+	child.lua([[local p = require('hako.registry').get('gitfix'); local e = require('hako.lock').entry_for(p, require('hako.lock').read()); require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { sha = e.sha } })]])
+	child.cmd('HakoRestore')
 	eq(child.lua_get([[require('hako.git').head(require('hako.registry').get('gitfix').dir).branch]]), 'HEAD')
-	child.cmd('HakoLock')
-	eq(child_lock_branch('gitfix'), 'main')
-	eq(child_lock_sha('gitfix'), fx.sha1)
+	-- 固定のままでは HakoUpdate は進めない
+	child.cmd('HakoUpdate')
+	eq(child_head('gitfix'), baseline)
+	eq(child_lock_branch('gitfix'), vim.NIL)
+	-- branch を戻せば追跡を再開する
+	child.lua([[local p = require('hako.registry').get('gitfix'); local e = require('hako.lock').entry_for(p, require('hako.lock').read()); e.branch = 'main'; require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = e })]])
+	child.cmd('HakoRestore')
+	eq(child.lua_get([[require('hako.git').head(require('hako.registry').get('gitfix').dir).branch]]), 'main')
+	child.cmd('HakoUpdate')
+	eq(child_head('gitfix'), sha2)
 end
 
 T_child['lock']['lockfile があれば install もそのバージョンに入る'] = function()
@@ -452,7 +440,7 @@ T_child['lock']['lockfile があれば install もそのバージョンに入る
 	eq(child_head('gitfix'), fx.sha1)
 end
 
-T_child['lock']['lockfile は spec.rev より優先される (install/restore)'] = function()
+T_child['lock']['lockfile がバージョンの SSoT (install/update/restore)'] = function()
 	local fx = ensure_git_fixture()
 	local sha2 = fx.commit('v2')
 	child.lua(('_G.lockfile = %q'):format(vim.fn.tempname() .. '/lock.json'))
@@ -460,36 +448,36 @@ T_child['lock']['lockfile は spec.rev より優先される (install/restore)']
 	child.lua(('_G.sha1 = %q'):format(fx.sha1))
 	child.lua([[require('hako.lock').init(_G.lockfile)]])
 	-- lockfile に v1 を記録しておく (origin の HEAD は v2)
-	child.lua([[require('hako.lock').write({ gitfix = _G.sha1 })]])
-	child_setup('{ { url = _G.url, name = "gitfix", rev = "main" } }', 'lockfile = _G.lockfile')
-	-- install は spec.rev ではなく lockfile の SHA で入る
+	child.lua([[require('hako.lock').write({ [require('hako.store').url_to_relpath(_G.url)] = { branch = 'main', sha = _G.sha1 } })]])
+	child_setup('{ { url = _G.url, name = "gitfix" } }', 'lockfile = _G.lockfile')
+	-- install は lockfile の SHA で入る
 	eq(child_head('gitfix'), fx.sha1)
-	-- HakoUpdate だけが rev (main) の最新に進めて lockfile を書き直す
+	-- HakoUpdate だけが branch (main) の最新に進めて lockfile を書き直す
 	child.cmd('HakoUpdate')
 	eq(child_head('gitfix'), sha2)
 	eq(child_lock_sha('gitfix'), sha2)
-	-- restore は rev 固定も lockfile 側に揃える (ロールバック)
+	-- restore は lockfile 側に揃える (ロールバック)
 	child.lua([[local p = require('hako.registry').get('gitfix'); require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { branch = 'main', sha = _G.sha1 } })]])
 	child.cmd('HakoRestore')
 	eq(child_head('gitfix'), fx.sha1)
 	eq(child.lua_get([[require('hako.git').head(require('hako.registry').get('gitfix').dir).branch]]), 'main')
 end
 
-T_child['lock']['spec.rev (SHA) と lockfile が食い違うと起動時に警告する'] = function()
+T_child['lock']['HakoUpdate は branch 無し (固定) のエントリを進めない'] = function()
 	local fx = ensure_git_fixture()
 	child.lua(('_G.lockfile = %q'):format(vim.fn.tempname() .. '/lock.json'))
 	child.lua(('_G.url = %q'):format('file://' .. fx.origin))
-	child.lua(('_G.sha1 = %q'):format(fx.sha1))
-	-- lockfile には異なる SHA を書いて矛盾させておく
-	child.lua([[require('hako.lock').init(_G.lockfile)]])
-	child.lua([[require('hako.lock').write({ gitfix = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' })]])
-	child.lua([[_G.notifies = {}]])
-	child.lua([[vim.notify = function(msg) table.insert(_G.notifies, tostring(msg)) end]])
-	child_setup('{ { url = _G.url, name = "gitfix", rev = _G.sha1 } }', 'lockfile = _G.lockfile')
-	local found = child.lua_get(
-		[[vim.iter(_G.notifies):find(function(m) return m:find('spec.rev と lockfile が一致しません', 1, true) ~= nil end) ~= nil]]
-	)
-	eq(found, true)
+	child_setup('{ { url = _G.url, name = "gitfix" } }', 'lockfile = _G.lockfile')
+	child.cmd('HakoUpdate')
+	local sha2 = fx.commit('v2')
+	-- lockfile から branch を消して固定にする
+	child.lua([[local p = require('hako.registry').get('gitfix'); local e = require('hako.lock').entry_for(p, require('hako.lock').read()); require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { sha = e.sha } })]])
+	child.cmd('HakoRestore')
+	eq(child.lua_get([[require('hako.git').head(require('hako.registry').get('gitfix').dir).branch]]), 'HEAD')
+	local frozen = child_head('gitfix')
+	child.cmd('HakoUpdate')
+	eq(child_head('gitfix'), frozen)
+	eq(child_lock_branch('gitfix'), vim.NIL)
 end
 
 T_child['health'] = MiniTest.new_set()

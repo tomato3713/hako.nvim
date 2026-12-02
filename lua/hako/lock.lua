@@ -1,10 +1,9 @@
-local git = require('hako.git')
 local store = require('hako.store')
 
 local M = {}
 
--- lockfile 1 行のフォーマット定義。writer (:HakoLock) と Renovate プリセット
--- (lua/hako/renovate.lua → default.json) の唯一の定義源。
+-- lockfile 1 行のフォーマット定義。:HakoUpdate が書き込む lockfile と
+-- Renovate プリセット (lua/hako/renovate.lua → default.json) の唯一の定義源。
 --   key     : JSON のキー
 --   group   : Renovate のキャプチャグループ名。無いフィールドは正規表現に入らない
 --   pattern : Renovate 正規表現 (RE2) での値のパターン
@@ -117,27 +116,6 @@ M.renovate_manager = function()
 	end
 	local match_string = ('"github\\.com/(?<depName>[^/@]+/[^"]+)"\\s*:\\s*\\{\\s*%s\\s*\\}'):format(table.concat(fields, '\\s*,\\s*'))
 	return { file_pattern = file_pattern, match_string = match_string }
-end
-
---- spec.rev を SHA で固定しているプラグインについて、lockfile の記録との
---- 食い違いを検査する。ブランチ・タグ固定は移動する前提なので対象外
----@param list table registry.list
----@return string[] warnings
-M.check_conflicts = function(list)
-	local locked = M.read()
-	if not locked then
-		return {}
-	end
-	local warnings = {}
-	for _, p in ipairs(list) do
-		local entry = M.entry_for(p, locked)
-		if p.url and p.rev and git.is_sha(p.rev) and entry then
-			if entry.sha:lower() ~= p.rev:lower() then
-				table.insert(warnings, ('spec.rev と lockfile が一致しません: %s (spec: %s, lock: %s) - :HakoUpdate で spec.rev に合わせてください'):format(p.name, p.rev:sub(1, 7), entry.sha:sub(1, 7)))
-			end
-		end
-	end
-	return warnings
 end
 
 return M
