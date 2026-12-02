@@ -392,3 +392,11 @@ M.lines = function(focus)
 	return lines
 end
 return M
+
+--- 依存関係のグラフを浮動ウィンドウで開く
+---@param focus? string
+M.open = function(focus)
+	float.open(M.lines(focus), ' hako graph ')
+end
+
+return M
