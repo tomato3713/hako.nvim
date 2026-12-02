@@ -270,6 +270,13 @@ local cluster_of = function(focus)
 				table.insert(queue, w)
 			end
 		end
+		-- depends 経由の被依存も辿る
+		for _, p in ipairs(registry.list) do
+			if not set[p.name] and vim.list_contains(p.depends, name) then
+				set[p.name] = true
+				table.insert(queue, p.name)
+			end
+		end
 	end
 	return vim.tbl_keys(set)
 end
