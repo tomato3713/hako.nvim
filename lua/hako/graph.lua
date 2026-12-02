@@ -115,18 +115,42 @@ local line_mark = function(p)
 	return marks[p.broken and 'error' or status.state(p)]
 end
 
---- 1 成分のグラフを 2D キャンバス (箱 + 配線された矢印) に描く
+--- キャンバス (セルの集合) への描画ユーティリティ
+local new_canvas = function()
+	return { cells = {}, rows = 0, cols = 0 }
+end
+local cput = function(canvas, y, x, ch)
+	canvas.cells[y] = canvas.cells[y] or {}
+	canvas.cells[y][x] = ch
+	canvas.rows = math.max(canvas.rows, y)
+	canvas.cols = math.max(canvas.cols, x + 1)
+end
+local cget = function(canvas, y, x)
+	return canvas.cells[y] and canvas.cells[y][x] or nil
+end
+local cdraw = function(canvas, y, x, ch)
+	-- 空きセルだけ塗る (既存の矢頭や罫線を壊さない)
+	if cget(canvas, y, x) == nil then
+		cput(canvas, y, x, ch)
+	end
+end
+
+--- 1 成分のグラフをキャンバスに描く。
+--- 箱は [ 名前 ]、依存の矢印は右レール経由でターゲットの箱の真上へ ↓
+---@param canvas table
+---@param x_off integer
+---@param y_off integer
 ---@param names string[] 成分のノード名
----@return { lines: string[], width: integer, height: integer }
-local render_component = function(names)
+---@return integer 成分の幅 (表示列数)
+local render_component = function(canvas, x_off, y_off, names)
 	local order = topo_sort(names)
 
 	-- 行割り当て: 1 ノード = 箱行 + 矢頭/レール行
 	local y = {}
-	local row = 1
+	local yy = 1
 	for _, name in ipairs(order) do
-		y[name] = row
-		row = row + 2
+		y[name] = yy
+		yy = yy + 2
 	end
 
 	-- レール: ソースごとに 1 本。列はスパン内の箱の右端 + 2、
@@ -137,23 +161,23 @@ local render_component = function(names)
 		local targets = {}
 		for _, d in ipairs(outgoing_of(name)) do
 			if y[d] then
-				table.insert(targets, { name = d, yy = y[d] })
+				table.insert(targets, { name = d, row = y[d] })
 			end
 		end
 		table.sort(targets, function(a, b)
-			return a.yy < b.yy
+			return a.row < b.row
 		end)
 		if #targets > 0 then
 			local span_top = y[name]
 			local span_bottom = y[name]
 			for _, t in ipairs(targets) do
-				span_top = math.min(span_top, t.yy)
-				span_bottom = math.max(span_bottom, t.yy)
+				span_top = math.min(span_top, t.row)
+				span_bottom = math.max(span_bottom, t.row)
 			end
 			local clearance = 0
-			for yy = span_top, span_bottom do
+			for r = span_top, span_bottom do
 				for _, nm in ipairs(order) do
-					if y[nm] == yy then
+					if y[nm] == r then
 						clearance = math.max(clearance, #box_str(nm) + 2)
 					end
 				end
@@ -163,24 +187,20 @@ local render_component = function(names)
 			for i, t in ipairs(targets) do
 				t.branch = (i == #targets) and '┘' or '┤'
 			end
-			table.insert(rails, { col = col, from = name, from_y = y[name], targets = targets })
+			table.insert(rails, { col = col, from = name, from_row = y[name], targets = targets })
 		end
 	end
 
-	-- キャンバス
-	local cells = {}
-	local max_x = 0
-	local put = function(yy, xx, ch)
-		cells[yy .. ':' .. xx] = ch
-		max_x = math.max(max_x, xx)
+	local put = function(r, c, ch)
+		cput(canvas, y_off + r, x_off + c, ch)
 	end
-	local get = function(yy, xx)
-		return cells[yy .. ':' .. xx]
+	local get = function(r, c)
+		return cget(canvas, y_off + r, x_off + c)
 	end
-	local draw = function(yy, xx, ch)
+	local draw = function(r, c, ch)
 		-- 空きセルだけ塗る (既存の矢頭や罫線を壊さない)
-		if get(yy, xx) == nil then
-			put(yy, xx, ch)
+		if get(r, c) == nil then
+			put(r, c, ch)
 		end
 	end
 
@@ -194,54 +214,45 @@ local render_component = function(names)
 	-- レール (構造) と矢頭。矢頭 (↓ / ←) は意味の中核なので最後に強制描画する
 	for _, r in ipairs(rails) do
 		local col = r.col
-		local from_y = r.from_y
+		local from_row = r.from_row
 		-- ソース行: 箱から右へ出る
-		for x = #box_str(r.from) + 1, col - 1 do
-			draw(r.from_y, x, '─')
+		for c = #box_str(r.from), col - 1 do
+			draw(from_row, c, '─')
 		end
 		for _, t in ipairs(r.targets) do
-			if t.yy > from_y then
+			if t.row > from_row then
 				-- 下向き: 縦線を下へ
-				for yy = from_y + 1, t.yy - 1 do
-					draw(yy, col, '│')
+				for rr = from_row + 1, t.row - 1 do
+					draw(rr, col, '│')
 				end
 				-- ターゲット行: rail から左へ ─、箱の真上へ ↓
-				draw(t.yy - 1, col, t.branch)
-				for x = box_center(t.name) + 1, col - 1 do
-					draw(t.yy - 1, x, '─')
+				draw(t.row - 1, col, t.branch)
+				for c2 = box_center(t.name) + 1, col - 1 do
+					draw(t.row - 1, c2, '─')
 				end
-			elseif t.yy < from_y then
+			elseif t.row < from_row then
 				-- 上向き (循環): 縦線を上へ、target の箱の右側から ←
-				for yy = t.yy + 1, from_y - 1 do
-					draw(yy, col, '│')
+				for rr = t.row + 1, from_row - 1 do
+					draw(rr, col, '│')
 				end
-				draw(t.yy, col, '┐')
-				for x = #box_str(t.name) + 1, col - 1 do
-					draw(t.yy, x, '─')
+				draw(t.row, col, '┐')
+				for c2 = #box_str(t.name) + 1, col - 1 do
+					draw(t.row, c2, '─')
 				end
 			end
 		end
 	end
 	for _, r in ipairs(rails) do
 		for _, t in ipairs(r.targets) do
-			if t.yy > r.from_y then
-				put(t.yy - 1, box_center(t.name), '↓')
-			elseif t.yy < r.from_y then
-				put(t.yy, #box_str(t.name), '←')
+			if t.row > r.from_row then
+				put(t.row - 1, box_center(t.name), '↓')
+			elseif t.row < r.from_row then
+				put(t.row, #box_str(t.name), '←')
 			end
 		end
 	end
 
-	-- グリッド → 行
-	local out = {}
-	for yy = 1, row - 2 do
-		local line = {}
-		for xx = 0, max_x do
-			line[xx + 1] = cells[yy .. ':' .. xx] or ' '
-		end
-		table.insert(out, (table.concat(line):gsub('%s+$', '')))
-	end
-	return { lines = out, width = max_x + 1, height = #out }
+	return max_right + 1
 end
 
 --- 連結成分に分解する (辺の向きは問わない)
@@ -316,6 +327,9 @@ end
 --- 依存関係のグラフを行の配列で返す。focus を渡すとそのクラスタだけ描く
 ---@param focus? string
 ---@return string[]
+--- 依存関係のグラフを行の配列で返す。focus を渡すとそのクラスタだけ描く
+---@param focus? string
+---@return string[]
 M.lines = function(focus)
 	local edges = 0
 	for _, p in ipairs(registry.list) do
@@ -323,89 +337,58 @@ M.lines = function(focus)
 	end
 	local lines = { (' hako: %d plugins / %d edges / 循環: %s'):format(#registry.list, edges, has_cycle() and 'あり' or 'なし'), '' }
 
-	if focus then
-		vim.list_extend(lines, render_component(cluster_of(focus)).lines)
-		return lines
-	end
-
-	-- 連結成分ごとに描き、幅が許す限り横に並べる (1 画面に収めるため)
-	local comps = components()
-	local rendered = {}
-	local singletons = {}
-	for _, comp in ipairs(comps) do
-		if #comp > 1 then
-			table.insert(rendered, render_component(comp))
-		else
-			table.insert(singletons, comp[1])
-		end
-	end
-	table.sort(rendered, function(a, b)
-		return a.height > b.height
-	end)
+	local canvas = new_canvas()
+	local y_off = #lines + 1
 	local target_w = math.max(80, math.floor(vim.o.columns * 0.9) - 4)
-	local bands = {}
-	for _, comp in ipairs(rendered) do
-		local band = nil
-		for _, b in ipairs(bands) do
-			if b.width + comp.width + 2 <= target_w then
-				band = b
-				break
+
+	if focus then
+		render_component(canvas, 0, y_off, cluster_of(focus))
+	else
+		-- 連結成分ごとに描き、幅の許す限り横に並べる (1 画面に収めるため)。
+		-- 単独ノードの成分も箱として詰めて描く
+		local comps = components()
+		local widths = {}
+		for i, comp in ipairs(comps) do
+			local w = 0
+			for _, name in ipairs(comp) do
+				w = math.max(w, #box_str(name) + 2)
 			end
+			widths[i] = w
 		end
-		if not band then
-			band = { width = 0, height = 0, items = {} }
-			table.insert(bands, band)
-		end
-		table.insert(band.items, comp)
-		band.width = band.width + comp.width + 2
-		band.height = math.max(band.height, comp.height)
-	end
-	for _, band in ipairs(bands) do
-		for yi = 1, band.height do
-			local cells = {}
-			local x_off = 0
-			for _, comp in ipairs(band.items) do
-				local l = comp.lines[yi]
-				if l then
-					for x = 1, #l do
-						local ch = l:sub(x, x)
-						if ch ~= ' ' then
-							cells[x_off + x] = ch
-						end
-					end
+		local bands = {}
+		for i, comp in ipairs(comps) do
+			local band = nil
+			for _, b in ipairs(bands) do
+				if b.width + widths[i] + 2 <= target_w then
+					band = b
+					break
 				end
-				x_off = x_off + comp.width + 2
 			end
-			local max_x = 0
-			for x in pairs(cells) do
-				max_x = math.max(max_x, x)
+			if not band then
+				band = { width = 0, items = {} }
+				table.insert(bands, band)
 			end
-			local row = {}
-			for x = 1, max_x do
-				row[x] = cells[x] or ' '
-			end
-			table.insert(lines, (table.concat(row):gsub('%s+$', '')))
+			table.insert(band.items, { names = comp, x = band.width, w = widths[i] })
+			band.width = band.width + widths[i] + 2
 		end
-		table.insert(lines, '')
+		for _, band in ipairs(bands) do
+			local band_h = 0
+			for _, item in ipairs(band.items) do
+				render_component(canvas, item.x, y_off, item.names)
+				band_h = math.max(band_h, #item.names * 2 - 1)
+			end
+			y_off = y_off + band_h + 1
+		end
 	end
 
-	-- 依存の無いプラグインは箱を詰めてコンパクトに
-	table.sort(singletons)
-	local row = { '  ' }
-	for i, name in ipairs(singletons) do
-		table.insert(row, box_str(name))
-		if #row > 3 or i == #singletons then
-			table.insert(lines, table.concat(row, ' '))
-			row = { '  ' }
+	-- キャンバス → 行
+	for r = 1, canvas.rows do
+		local line = {}
+		for c = 0, canvas.cols - 1 do
+			line[c + 1] = canvas.cells[r] and canvas.cells[r][c] or ' '
 		end
+		table.insert(lines, (table.concat(line):gsub('%s+$', '')))
 	end
 	return lines
 end
-
---- 依存関係のグラフを浮動ウィンドウで開く
----@param focus? string
-M.open = function(focus)
-	float.open(M.lines(focus), ' hako graph ')
-end
-
 return M
