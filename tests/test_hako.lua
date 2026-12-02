@@ -178,7 +178,21 @@ T['graph']['循環を検出する'] = function()
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/loop-b', name = 'loop-b', depends = 'loop-a' }))
 	local joined = table.concat(graph.lines(), '\n')
 	eq(joined:find('循環: あり', 1, true) ~= nil, true)
-	eq(joined:find('↻', 1, true) ~= nil, true)
+	eq(joined:find('↪ [1]', 1, true) ~= nil, true)
+end
+
+T['graph']['同じプラグインは一度しか描かない'] = function()
+	-- app と other が両方 lib に依存しても、lib は初回だけ展開される
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/app', name = 'app', depends = 'lib' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/other', name = 'other', depends = 'lib' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib', name = 'lib' }))
+	local lines = graph.lines()
+	local lib_lines = vim.iter(lines):filter(function(l)
+		return l:find('lib', 1, true) ~= nil
+	end):totable()
+	eq(#lib_lines, 1)
+	local joined = table.concat(lines, '\n')
+	eq(joined:find('↪ [2]', 1, true) ~= nil, true)
 end
 
 T['graph']['focus で依存と被依存を絞り込める'] = function()
