@@ -1,5 +1,6 @@
 -- hako (自作プラグインマネージャー) のテスト
 -- 実行: nvim/ で `make test`
+local graph = require('hako.graph')
 local spec_mod = require('hako.spec')
 local store = require('hako.store')
 local git = require('hako.git')
@@ -142,6 +143,53 @@ end
 
 T['lock']['ファイルが無ければ nil を返す'] = function()
 	eq(lock.read(), nil)
+end
+
+T['lock']['ファイルが無ければ nil を返す'] = function()
+	eq(lock.read(), nil)
+end
+
+T['graph'] = MiniTest.new_set({
+	hooks = {
+		pre_case = function()
+			store.init(vim.fn.tempname())
+			registry.clear()
+		end,
+	},
+})
+
+T['graph']['依存を子としたツリーを描く'] = function()
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/app', name = 'app', depends = 'lib' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib', name = 'lib' }))
+	local joined = table.concat(graph.lines(), '\n')
+	eq(joined:find('└── ○ lib', 1, true) ~= nil, true)
+	eq(joined:find('循環: なし', 1, true) ~= nil, true)
+end
+
+T['graph']['lazy.source 待ちも子になる'] = function()
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/x', name = 'x', lazy = { source = 'y' } }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/y', name = 'y' }))
+	local joined = table.concat(graph.lines(), '\n')
+	eq(joined:find('└── ○ y', 1, true) ~= nil, true)
+end
+
+T['graph']['循環を検出する'] = function()
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/loop-a', name = 'loop-a', depends = 'loop-b' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/loop-b', name = 'loop-b', depends = 'loop-a' }))
+	local joined = table.concat(graph.lines(), '\n')
+	eq(joined:find('循環: あり', 1, true) ~= nil, true)
+	eq(joined:find('↻', 1, true) ~= nil, true)
+end
+
+T['graph']['focus で依存と被依存を絞り込める'] = function()
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/app', name = 'app', depends = 'lib' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib', name = 'lib' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/other', name = 'other', depends = 'lib' }))
+	local joined = table.concat(graph.lines('lib'), '\n')
+	eq(joined:find('が読み込むプラグイン', 1, true) ~= nil, true)
+	eq(joined:find('に依存するプラグイン', 1, true) ~= nil, true)
+	eq(joined:find('app', 1, true) ~= nil, true)
+	eq(joined:find('other', 1, true) ~= nil, true)
 end
 
 T['renovate'] = MiniTest.new_set()

@@ -94,6 +94,8 @@ require するのが安全。
 			--no-lockfile-update では lockfile を書き換えない
 :HakoRestore [names...]	インストール済みプラグインを lockfile の
 			バージョンに揃える (|hako-lock|)
+:HakoGraph [name]	依存関係のグラフを開く。name で 1 プラグイン
+			に絞る
 :HakoClean[!]		spec に無いクローン済みプラグインを列挙する。
 			! で削除
 

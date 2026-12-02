@@ -1,3 +1,4 @@
+local float = require('hako.float')
 local lock = require('hako.lock')
 local registry = require('hako.registry')
 
@@ -155,47 +156,20 @@ end
 
 --- 浮動ウィンドウで一覧を開く
 M.open = function()
-	local buf = vim.api.nvim_create_buf(false, true)
-	local lines = M.render_lines()
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-	vim.bo[buf].modifiable = false
-
-	-- 行番号 → プラグイン名 (3 行目から一覧)
 	local rows = M.rows()
+	local lines = M.render_lines()
+	-- 行番号 → プラグイン名 (3 行目から一覧)
 	local by_line = {}
 	for i, row in ipairs(rows) do
 		by_line[3 + i - 1] = row.name
 	end
-
-	vim.keymap.set('n', 'q', function()
-		local win = vim.fn.bufwinid(buf)
-		if win ~= -1 then
-			vim.api.nvim_win_close(win, true)
-		end
-	end, { buffer = buf, nowait = true })
-	vim.keymap.set('n', '<CR>', function()
-		local name = by_line[vim.api.nvim_win_get_cursor(0)[1]]
-		if name then
-			M.detail(name)
-		end
-	end, { buffer = buf })
-
-	local width = 0
-	for _, line in ipairs(lines) do
-		width = math.max(width, vim.fn.strdisplaywidth(line))
-	end
-	width = math.min(width + 2, math.floor(vim.o.columns * 0.9))
-	local height = math.min(#lines + 2, math.floor(vim.o.lines * 0.9))
-	vim.api.nvim_open_win(buf, true, {
-		relative = 'editor',
-		width = width,
-		height = height,
-		row = math.floor((vim.o.lines - height) / 2),
-		col = math.floor((vim.o.columns - width) / 2),
-		style = 'minimal',
-		border = 'single',
-		title = ' hako ',
-		title_pos = 'center',
+	float.open(lines, ' hako status ', {
+		on_cr = function(lnum)
+			local name = by_line[lnum]
+			if name then
+				M.detail(name)
+			end
+		end,
 	})
 end
 

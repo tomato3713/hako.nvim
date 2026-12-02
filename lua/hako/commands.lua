@@ -25,6 +25,10 @@ M.setup = function(hako)
 		hako.reload(o.args)
 	end, { nargs = 1, complete = plugin_names, desc = 'hako: プラグインを読み込み直す (未読み込みなら読み込む)' })
 
+	vim.api.nvim_create_user_command('HakoGraph', function(o)
+		require('hako.graph').open(o.args ~= '' and o.args or nil)
+	end, { nargs = '?', complete = plugin_names, desc = 'hako: 依存関係のグラフを表示する' })
+
 	vim.api.nvim_create_user_command('HakoInstall', function(o)
 		hako.install(o.fargs)
 	end, { nargs = '*', complete = plugin_names, desc = 'hako: 未インストールのプラグインを入れる' })
