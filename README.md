@@ -28,10 +28,8 @@ hako-lock.json        バージョンの SSoT (git で共有)
 
 Neovim 0.10 以降。依存は git のみ。
 
-### ブートストラップで入れる (推奨)
-
 init.lua に次の 1 ブロックを足す。初回起動時に hako.nvim 自身を `stdpath('data')/hako/` に
-クローンする。以降は hako 自身も spec (`lua/spec/hako.lua`) と lockfile で管理できる。
+クローンし、rtp に載せて setup まで進む。
 
 ```lua
 -- init.lua
@@ -47,20 +45,11 @@ vim.opt.rtp:prepend(hako_dir)
 require('hako').setup()
 ```
 
-### お好みのプラグインマネージャーで入れる
-
-```lua
--- lazy.nvim の例。マネージャー自身は起動時に必要なので lazy にしない
-{
-	'https://github.com/tomato3713/hako.nvim',
-	lazy = false,
-},
-```
-
-この場合も、他のプラグインと同じく spec に書けば hako 自身の更新・ヘルプ管理を hako に任せられる。
+hako 自身も spec (`lua/spec/hako.lua`) に書けば、他のプラグインと同じく lockfile 経由で
+更新・ヘルプ管理を hako に任せられる。
 
 なお `:HakoGraph` は描画モジュールとして [graph.nvim](https://github.com/tomato3713/graph.nvim) を使う。
-必要なら同じように入れる (なくてもインストールや更新は動く)。
+spec に書いて `:HakoInstall` で入れる (なくてもインストールや更新は動く)。
 
 ## 使い方
 
