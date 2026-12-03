@@ -25,7 +25,15 @@ end
 
 -- マネージャー 1 件を JSON にする。キー順は固定 (git diff を安定させるため)
 local render_manager = function(m)
-	local order = { 'customType', 'description', 'managerFilePatterns', 'matchStrings', 'packageNameTemplate', 'datasourceTemplate', 'versioningTemplate' }
+	local order = {
+		'customType',
+		'description',
+		'managerFilePatterns',
+		'matchStrings',
+		'packageNameTemplate',
+		'datasourceTemplate',
+		'versioningTemplate',
+	}
 	local parts = {}
 	for _, key in ipairs(order) do
 		local v = m[key]
@@ -61,7 +69,11 @@ M.render = function()
 	local lines = {
 		'{',
 		'\t' .. str('$schema') .. ': ' .. str('https://docs.renovatebot.com/renovate-schema.json') .. ',',
-		'\t' .. str('description') .. ': ' .. str('hako.nvim の Renovate プリセット。renovate.json に "extends": ["github>tomato3713/hako.nvim"] を足して使う') .. ',',
+		'\t'
+			.. str('description')
+			.. ': '
+			.. str('hako.nvim の Renovate プリセット。renovate.json に "extends": ["github>tomato3713/hako.nvim"] を足して使う')
+			.. ',',
 		'\t' .. str('customManagers') .. ': [',
 		table.concat(managers, ',\n'),
 		'\t],',

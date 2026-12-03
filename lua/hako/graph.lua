@@ -6,16 +6,8 @@ local M = {}
 
 local marks = { loaded = '●', lazy = '○', error = '×' }
 
-local box_str = function(name)
-	return '[ ' .. name .. ' ]'
-end
-
-local box_center = function(name)
-	return math.floor(#box_str(name) / 2)
-end
-
 --- X の読み込みの次に読まれるもの (X が依存しているもの + X に合わせて読まれる
---- lazy.source の対象)。グラフではこの方向を下向きの矢印にする
+--- lazy.source の対象)。ツリーではこの方向を下向きの矢印にする
 ---@param name string
 ---@return string[]
 local outgoing_of = function(name)
@@ -41,12 +33,16 @@ local outgoing_of = function(name)
 	return names
 end
 
---- X を読み込むきっかけにするプラグイン (X を lazy.source に持つもの)
+--- X を使っているプラグイン (X を depends / lazy.source に持つもの = 被依存)。
+--- ツリーでは X の子になる
 ---@param name string
 ---@return string[]
-local incoming_of = function(name)
+local dependents_of = function(name)
 	local names = {}
 	for _, p in ipairs(registry.list) do
+		if vim.list_contains(p.depends, name) then
+			table.insert(names, p.name)
+		end
 		if p.lazy and vim.list_contains(p.lazy.source, name) then
 			table.insert(names, p.name)
 		end
@@ -83,39 +79,12 @@ local has_cycle = function()
 	return false
 end
 
---- 読み込み順 (依存が上) に並べる。循環は DFS で壊す
----@param names string[]
----@return string[]
-local topo_sort = function(names)
-	local order = {}
-	local state = {}
-	local visit
-	visit = function(name)
-		if state[name] then
-			return
-		end
-		state[name] = 'in'
-		for _, d in ipairs(outgoing_of(name)) do
-			if registry.get(d) then
-				visit(d)
-			end
-		end
-		state[name] = 'done'
-		table.insert(order, name)
-	end
-	for _, name in ipairs(names) do
-		visit(name)
-	end
-	return order
-end
-
 ---@param p table
 ---@return string
 local line_mark = function(p)
 	return marks[p.broken and 'error' or status.state(p)]
 end
 
---- キャンバス (セルの集合) への描画ユーティリティ
 local new_canvas = function()
 	return { cells = {}, rows = 0, cols = 0 }
 end
@@ -129,204 +98,111 @@ local cget = function(canvas, y, x)
 	return canvas.cells[y] and canvas.cells[y][x] or nil
 end
 local cdraw = function(canvas, y, x, ch)
-	-- 空きセルだけ塗る (既存の矢頭や罫線を壊さない)
+	-- 空きセルだけ塗る (既存の線を壊さない)
 	if cget(canvas, y, x) == nil then
 		cput(canvas, y, x, ch)
 	end
 end
 
---- 1 成分のグラフをキャンバスに描く。
---- 箱は [ 名前 ]、依存の矢印は右レール経由でターゲットの箱の真上へ ↓
----@param canvas table
----@param x_off integer
----@param y_off integer
----@param names string[] 成分のノード名
----@return integer 成分の幅 (表示列数)
-local render_component = function(canvas, x_off, y_off, names)
-	local order = topo_sort(names)
-
-	-- 行割り当て: 1 ノード = 箱行 + 矢頭/レール行
-	local y = {}
-	local yy = 1
-	for _, name in ipairs(order) do
-		y[name] = yy
-		yy = yy + 2
+--- ツリーを描く。親 (依存される側) の箱の下に子 (使う側) の箱がぶら下がる。
+--- 戻り値: このサブツリーの高さ (行数)。既出のノードは ↪ 参照 (1 行) になる
+local render_tree
+render_tree = function(canvas, name, x, y, ctx, kids_of)
+	if ctx.drawn[name] then
+		-- 既出: 参照のみ (展開しない)
+		local ref = '↪ ' .. name .. ' (↑で描画済み)'
+		for i = 1, vim.fn.strchars(ref) do
+			cput(canvas, y, x + i - 1, vim.fn.strcharpart(ref, i - 1, 1))
+		end
+		return 1
 	end
+	ctx.drawn[name] = true
 
-	-- レール: ソースごとに 1 本。列はスパン内の箱の右端 + 2、
-	-- 重なるレールとは離す (入れ子のレールは右へ積み重なる)
-	local rails = {}
-	local max_right = 0
-	for _, name in ipairs(order) do
-		local targets = {}
-		for _, d in ipairs(outgoing_of(name)) do
-			if y[d] then
-				table.insert(targets, { name = d, row = y[d] })
-			end
-		end
-		table.sort(targets, function(a, b)
-			return a.row < b.row
-		end)
-		if #targets > 0 then
-			local span_top = y[name]
-			local span_bottom = y[name]
-			for _, t in ipairs(targets) do
-				span_top = math.min(span_top, t.row)
-				span_bottom = math.max(span_bottom, t.row)
-			end
-			local clearance = 0
-			for r = span_top, span_bottom do
-				for _, nm in ipairs(order) do
-					if y[nm] == r then
-						clearance = math.max(clearance, #box_str(nm) + 2)
-					end
-				end
-			end
-			local col = math.max(clearance, max_right + 2)
-			max_right = math.max(max_right, col)
-			for i, t in ipairs(targets) do
-				t.branch = (i == #targets) and '┘' or '┤'
-			end
-			table.insert(rails, { col = col, from = name, from_row = y[name], targets = targets })
-		end
+	local p = registry.get(name)
+	local mark = p and line_mark(p) or '?'
+	local w = vim.fn.strdisplaywidth(mark) + #name + 6
+
+	-- 箱 (3 行)
+	for c = 0, w - 1 do
+		cput(canvas, y, x + c, c == 0 and '┌' or (c == w - 1 and '┐' or '─'))
+	end
+	local inner = (' %s %s '):format(mark, name)
+	inner = inner .. (' '):rep(w - 2 - vim.fn.strdisplaywidth(inner))
+	cput(canvas, y + 1, x, '│')
+	for c = 1, w - 2 do
+		cput(canvas, y + 1, x + c, vim.fn.strcharpart(inner, c - 1, 1))
+	end
+	cput(canvas, y + 1, x + w - 1, '│')
+	for c = 0, w - 1 do
+		cput(canvas, y + 2, x + c, c == 0 and '└' or (c == w - 1 and '┘' or '─'))
 	end
 
-	local put = function(r, c, ch)
-		cput(canvas, y_off + r, x_off + c, ch)
+	-- 子 (このプラグインを使う側) がいればレールを下ろす
+	local kids = kids_of(name)
+	if #kids == 0 then
+		return 3
 	end
-	local get = function(r, c)
-		return cget(canvas, y_off + r, x_off + c)
-	end
-	local draw = function(r, c, ch)
-		-- 空きセルだけ塗る (既存の矢頭や罫線を壊さない)
-		if get(r, c) == nil then
-			put(r, c, ch)
-		end
-	end
+	local rail_x = x + 3
+	-- 箱の下境界に出口 ┬ (依存の向き: 親から子へ流れる)
+	cput(canvas, y + 2, rail_x, '┬')
 
-	for _, name in ipairs(order) do
-		local box = box_str(name)
-		for i = 1, #box do
-			put(y[name], i - 1, box:sub(i, i))
-		end
-	end
-
-	-- レール (構造) と矢頭。矢頭 (↓ / ←) は意味の中核なので最後に強制描画する
-	for _, r in ipairs(rails) do
-		local col = r.col
-		local from_row = r.from_row
-		-- ソース行: 箱から右へ出る
-		for c = #box_str(r.from), col - 1 do
-			draw(from_row, c, '─')
-		end
-		for _, t in ipairs(r.targets) do
-			if t.row > from_row then
-				-- 下向き: 縦線を下へ
-				for rr = from_row + 1, t.row - 1 do
-					draw(rr, col, '│')
-				end
-				-- ターゲット行: rail から左へ ─、箱の真上へ ↓
-				draw(t.row - 1, col, t.branch)
-				for c2 = box_center(t.name) + 1, col - 1 do
-					draw(t.row - 1, c2, '─')
-				end
-			elseif t.row < from_row then
-				-- 上向き (循環): 縦線を上へ、target の箱の右側から ←
-				for rr = t.row + 1, from_row - 1 do
-					draw(rr, col, '│')
-				end
-				draw(t.row, col, '┐')
-				for c2 = #box_str(t.name) + 1, col - 1 do
-					draw(t.row, c2, '─')
-				end
+	local block_bottom = y + 2
+	for i, kid in ipairs(kids) do
+		local a_row = block_bottom + 2 -- 分岐行 (├─▼ / └─▼)
+		local branch = (i == #kids) and '└' or '├'
+		if ctx.drawn[kid] then
+			-- 既出: 参照行
+			local ref = branch .. '──↪ ' .. kid .. ' (↑で描画済み)'
+			for j = 1, vim.fn.strchars(ref) do
+				cput(canvas, a_row, x + j, vim.fn.strcharpart(ref, j - 1, 1))
 			end
-		end
-	end
-	for _, r in ipairs(rails) do
-		for _, t in ipairs(r.targets) do
-			if t.row > r.from_row then
-				put(t.row - 1, box_center(t.name), '↓')
-			elseif t.row < r.from_row then
-				put(t.row, #box_str(t.name), '←')
+			block_bottom = a_row
+		else
+			-- 分岐行: レールから右へ ──、子の箱の真上へ ▼
+			cput(canvas, a_row, rail_x, branch)
+			local kid_x = rail_x + 6
+			-- 子の箱の幅は render_tree と同じ式 (mark は表示幅 1)。▼ を箱の中央へ
+			local kp = registry.get(kid)
+			local kw = vim.fn.strdisplaywidth(kp and line_mark(kp) or '?') + #kid + 6
+			local center = kid_x + math.floor(kw / 2)
+			for c = rail_x + 1, center - 1 do
+				cdraw(canvas, a_row, c, '─')
 			end
+			cput(canvas, a_row, center, '▼')
+			-- 子のサブツリー (箱の上から依存される側が右…ではなく、
+			-- 子の箱を描き、その下に孫が続く)
+			local h = render_tree(canvas, kid, kid_x, a_row + 1, ctx, kids_of)
+			block_bottom = a_row + h
 		end
 	end
-
-	return max_right + 1
+	return block_bottom - y + 1
 end
 
---- 連結成分に分解する (辺の向きは問わない)
----@return string[][] name の配列ごと
-local components = function()
-	local visited = {}
-	local comps = {}
-	for _, p in ipairs(registry.list) do
-		if not visited[p.name] then
-			local comp = {}
-			local queue = { p.name }
-			visited[p.name] = true
-			while #queue > 0 do
-				local n = table.remove(queue)
-				table.insert(comp, n)
-				for _, d in ipairs(outgoing_of(n)) do
-					if registry.get(d) and not visited[d] then
-						visited[d] = true
-						table.insert(queue, d)
-					end
-				end
-				for _, w in ipairs(incoming_of(n)) do
-					if registry.get(w) and not visited[w] then
-						visited[w] = true
-						table.insert(queue, w)
-					end
-				end
-				for _, q in ipairs(registry.list) do
-					if not visited[q.name] and vim.list_contains(q.depends, n) then
-						visited[q.name] = true
-						table.insert(queue, q.name)
-					end
-				end
-			end
-			table.insert(comps, comp)
-		end
-	end
-	return comps
-end
-
---- focus のクラスタ (自分 + 依存 + 被依存を辿った集合) を集める
+--- focus から依存 (上) と被依存 (下) を辿ったクラスタのメンバ集合。
+--- 循環の輪も同じ集合に収まる
 ---@param focus string
----@return string[]
+---@return table<string, boolean>
 local cluster_of = function(focus)
-	local set = { [focus] = true }
-	local queue = { focus }
-	while #queue > 0 do
-		local name = table.remove(queue)
+	local members = { [focus] = true }
+	local grow
+	grow = function(name)
 		for _, d in ipairs(outgoing_of(name)) do
-			if registry.get(d) and not set[d] then
-				set[d] = true
-				table.insert(queue, d)
+			if registry.get(d) and not members[d] then
+				members[d] = true
+				grow(d)
 			end
 		end
-		for _, w in ipairs(incoming_of(name)) do
-			if registry.get(w) and not set[w] then
-				set[w] = true
-				table.insert(queue, w)
-			end
-		end
-		-- depends 経由の被依存も辿る
-		for _, p in ipairs(registry.list) do
-			if not set[p.name] and vim.list_contains(p.depends, name) then
-				set[p.name] = true
-				table.insert(queue, p.name)
+		for _, u in ipairs(dependents_of(name)) do
+			if not members[u] then
+				members[u] = true
+				grow(u)
 			end
 		end
 	end
-	return vim.tbl_keys(set)
+	grow(focus)
+	return members
 end
 
---- 依存関係のグラフを行の配列で返す。focus を渡すとそのクラスタだけ描く
----@param focus? string
----@return string[]
 --- 依存関係のグラフを行の配列で返す。focus を渡すとそのクラスタだけ描く
 ---@param focus? string
 ---@return string[]
@@ -335,57 +211,94 @@ M.lines = function(focus)
 	for _, p in ipairs(registry.list) do
 		edges = edges + #outgoing_of(p.name)
 	end
-	local lines = { (' hako: %d plugins / %d edges / 循環: %s'):format(#registry.list, edges, has_cycle() and 'あり' or 'なし'), '' }
+	local summary = (' hako: %d plugins / %d edges / 循環: %s'):format(#registry.list, edges, has_cycle() and 'あり' or 'なし')
+	local lines = { summary, '' }
 
 	local canvas = new_canvas()
 	local y_off = #lines + 1
-	local target_w = math.max(80, math.floor(vim.o.columns * 0.9) - 4)
+
+	-- root の森を描く (root = 依存される側。子 = 使う側)
+	local render_forest = function(roots, kids_in)
+		local y = y_off
+		for _, root in ipairs(roots) do
+			local h = render_tree(canvas, root, 0, y, { drawn = {} }, kids_in)
+			y = y + h + 1
+		end
+	end
 
 	if focus then
-		render_component(canvas, 0, y_off, cluster_of(focus))
-	else
-		-- 連結成分ごとに描き、幅の許す限り横に並べる (1 画面に収めるため)。
-		-- 単独ノードの成分も箱として詰めて描く
-		local comps = components()
-		local widths = {}
-		for i, comp in ipairs(comps) do
-			local w = 0
-			for _, name in ipairs(comp) do
-				w = math.max(w, #box_str(name) + 2)
+		local members = cluster_of(focus)
+		local kids_in = function(name)
+			local names = {}
+			for _, u in ipairs(dependents_of(name)) do
+				if members[u] then
+					table.insert(names, u)
+				end
 			end
-			widths[i] = w
+			return names
 		end
-		local bands = {}
-		for i, comp in ipairs(comps) do
-			local band = nil
-			for _, b in ipairs(bands) do
-				if b.width + widths[i] + 2 <= target_w then
-					band = b
+		local roots = {}
+		for name in pairs(members) do
+			local has_dep = false
+			for _, d in ipairs(outgoing_of(name)) do
+				if members[d] then
+					has_dep = true
 					break
 				end
 			end
-			if not band then
-				band = { width = 0, items = {} }
-				table.insert(bands, band)
+			if not has_dep then
+				table.insert(roots, name)
 			end
-			table.insert(band.items, { names = comp, x = band.width, w = widths[i] })
-			band.width = band.width + widths[i] + 2
 		end
-		for _, band in ipairs(bands) do
-			local band_h = 0
-			for _, item in ipairs(band.items) do
-				render_component(canvas, item.x, y_off, item.names)
-				band_h = math.max(band_h, #item.names * 2 - 1)
+		table.sort(roots)
+		if #roots == 0 then
+			-- 全員が互いに依存する循環の輪: 誰かを root 代わりにして描く
+			for name in pairs(members) do
+				table.insert(roots, name)
 			end
-			y_off = y_off + band_h + 1
+			table.sort(roots)
 		end
+		render_forest(roots, kids_in)
+	else
+		-- 読み込みフローの森: 依存を持たない base を root に、使う側を下にぶら下げる
+		local roots = {}
+		for _, p in ipairs(registry.list) do
+			if #outgoing_of(p.name) == 0 then
+				table.insert(roots, p.name)
+			end
+		end
+		table.sort(roots)
+		-- root の森から辿れないプラグイン (循環の輪) は root になれないので、
+		-- そのままでは描かれない。残りを追加の root にする
+		local reachable = {}
+		local queue = {}
+		for _, root in ipairs(roots) do
+			table.insert(queue, root)
+		end
+		while #queue > 0 do
+			local name = table.remove(queue)
+			if not reachable[name] then
+				reachable[name] = true
+				for _, u in ipairs(dependents_of(name)) do
+					if registry.get(u) then
+						table.insert(queue, u)
+					end
+				end
+			end
+		end
+		for _, p in ipairs(registry.list) do
+			if not reachable[p.name] then
+				table.insert(roots, p.name)
+			end
+		end
+		render_forest(roots, dependents_of)
 	end
 
 	-- キャンバス → 行
 	for r = 1, canvas.rows do
 		local line = {}
-		for c = 0, canvas.cols - 1 do
-			line[c + 1] = canvas.cells[r] and canvas.cells[r][c] or ' '
+		for c = 1, canvas.cols do
+			line[c] = canvas.cells[r] and canvas.cells[r][c - 1] or ' '
 		end
 		table.insert(lines, (table.concat(line):gsub('%s+$', '')))
 	end

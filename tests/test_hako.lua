@@ -15,7 +15,10 @@ local T = MiniTest.new_set()
 T['store'] = MiniTest.new_set()
 
 T['store']['URL を保存先の相対パスにする'] = function()
-	eq(store.url_to_relpath('https://github.com/nvim-treesitter/nvim-treesitter'), 'github.com/nvim-treesitter/nvim-treesitter')
+	eq(
+		store.url_to_relpath('https://github.com/nvim-treesitter/nvim-treesitter'),
+		'github.com/nvim-treesitter/nvim-treesitter'
+	)
 	eq(store.url_to_relpath('https://github.com/uga-rosa/utf8.nvim.git'), 'github.com/uga-rosa/utf8.nvim')
 	eq(store.url_to_relpath('git@github.com:owner/repo.git'), 'github.com/owner/repo')
 end
@@ -129,7 +132,8 @@ end
 
 T['lock']['1 エントリ 1 行で出力される (Renovate プリセットとの契約)'] = function()
 	lock.write({ ['github.com/o/r'] = { branch = 'main', sha = string.rep('a', 40) } })
-	eq(vim.fn.readfile(lock.path())[2], ('  "github.com/o/r": { "branch": "main", "sha": "%s" }'):format(string.rep('a', 40)))
+	local expected = ('  "github.com/o/r": { "branch": "main", "sha": "%s" }'):format(string.rep('a', 40))
+	eq(vim.fn.readfile(lock.path())[2], expected)
 	-- detached HEAD で lock した場合は branch を省く (Renovate の対象外になる)
 	lock.write({ ['github.com/o/r'] = { sha = string.rep('b', 40) } })
 	eq(vim.fn.readfile(lock.path())[2], ('  "github.com/o/r": { "sha": "%s" }'):format(string.rep('b', 40)))
@@ -158,64 +162,54 @@ T['graph'] = MiniTest.new_set({
 	},
 })
 
-T['graph']['箱は [ 名前 ] で 1 回だけ描かれる'] = function()
-	-- app と other が両方 lib1 に依存しても、箱は 1 つ
+T['graph']['使う側の箱は 1 回だけ描かれる'] = function()
+	-- app と other が両方 lib1 を使っていても、lib1 の箱は 1 つ
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/app', name = 'app', depends = { 'lib1', 'lib2' } }))
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/other', name = 'other', depends = 'lib1' }))
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib1', name = 'lib1' }))
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib2', name = 'lib2' }))
 	local lines = graph.lines()
-	local count = 0
-	for _, l in ipairs(lines) do
-		if l:find('^%[ lib1 %]') then
-			count = count + 1
-		end
-	end
-	eq(count, 1)
+	local boxes = vim.iter(lines):filter(function(l)
+		return l:find('○ lib1 ', 1, true) ~= nil
+	end):totable()
+	eq(#boxes, 1)
 end
 
-T['graph']['依存の矢印が依存される側の箱に向く'] = function()
+T['graph']['依存の矢印が使う側の箱の真上に向く'] = function()
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/app', name = 'app', depends = 'lib1' }))
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib1', name = 'lib1' }))
 	local lines = graph.lines()
-	local joined = table.concat(lines, '\n')
-	-- app のレールが lib1 の箱に ← で入る
-	eq(joined:find('[ lib1 ]←', 1, true) ~= nil, true)
-	eq(joined:find('[ app ]', 1, true) ~= nil, true)
+	local box_i = 0
+	for i, l in ipairs(lines) do
+		if l:find('○ lib1', 1, true) then
+			box_i = i
+		end
+	end
+	eq(box_i > 0, true)
+	-- lib1 の箱の下: 出口 ┬ → レール │ → 矢頭 ▼ (app の箱の真上)
+	eq(lines[box_i + 1]:find('┬', 1, true) ~= nil, true)
+	eq(lines[box_i + 3]:find('▼', 1, true) ~= nil, true)
 end
 
-T['graph']['循環は上向きの矢印で表れる'] = function()
+T['graph']['循環はサマリに表示される'] = function()
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/loop-a', name = 'loop-a', depends = 'loop-b' }))
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/loop-b', name = 'loop-b', depends = 'loop-a' }))
 	local lines = graph.lines()
 	eq(lines[1]:find('循環: あり', 1, true) ~= nil, true)
-	-- 相互の矢印 (loop-a への ↓ と loop-b への ←) が引かれる
-	local arrows = vim.iter(lines):filter(function(l)
-		return l:find('←', 1, true) ~= nil or l:find('↓', 1, true) ~= nil
-	end):totable()
-	eq(#arrows, 2)
 end
 
-T['graph']['複数の依存は上向きレール 2 本になる'] = function()
-	-- lspconfig は mason と mason-lspconfig の両方に依存。箱は 1 つで、
-	-- 両方の依存先の箱に ← が向かう
-	registry.add(spec_mod.normalize({ url = 'https://github.com/a/mason-lspconfig', name = 'mason-lspconfig' }))
-	registry.add(spec_mod.normalize({ url = 'https://github.com/a/mason', name = 'mason' }))
-	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lspconfig', name = 'lspconfig', depends = { 'mason', 'mason-lspconfig' } }))
-	local lines = graph.lines()
-	local lsp_boxes = vim.iter(lines):filter(function(l)
-		return l:find('[ lspconfig ]', 1, true) ~= nil
-	end):totable()
-	eq(#lsp_boxes, 1)
-	local joined = table.concat(lines, '\n')
-	eq(joined:find('[ mason ]←', 1, true) ~= nil, true)
-	eq(joined:find('[ mason-lspconfig ]←', 1, true) ~= nil, true)
+T['graph']['循環の輪も描かれる'] = function()
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/loop-a', name = 'loop-a', depends = 'loop-b' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/loop-b', name = 'loop-b', depends = 'loop-a' }))
+	local joined = table.concat(graph.lines(), '\n')
+	eq(joined:find('○ loop-a', 1, true) ~= nil, true)
+	eq(joined:find('○ loop-b', 1, true) ~= nil, true)
 end
 
 T['graph']['依存の無いプラグインも描かれる'] = function()
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/solo', name = 'solo' }))
 	local joined = table.concat(graph.lines(), '\n')
-	eq(joined:find('[ solo ]', 1, true) ~= nil, true)
+	eq(joined:find('│ ○ solo', 1, true) ~= nil, true)
 end
 
 T['graph']['focus で関係するクラスタに絞り込める'] = function()
@@ -224,8 +218,8 @@ T['graph']['focus で関係するクラスタに絞り込める'] = function()
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/unrelated', name = 'unrelated' }))
 	local lines = graph.lines('app')
 	local joined = table.concat(lines, '\n')
-	eq(joined:find('[ app ]', 1, true) ~= nil, true)
-	eq(joined:find('[ lib1 ]', 1, true) ~= nil, true)
+	eq(joined:find('○ app', 1, true) ~= nil, true)
+	eq(joined:find('○ lib1', 1, true) ~= nil, true)
 	eq(joined:find('unrelated', 1, true) == nil, true)
 end
 
@@ -253,9 +247,11 @@ local ensure_fixture = function()
 	vim.fn.mkdir(dir .. '/plugin', 'p')
 	vim.fn.mkdir(dir .. '/lua', 'p')
 	vim.fn.mkdir(dir .. '/doc', 'p')
+	local hello = "vim.api.nvim_create_user_command('HakoFixtureHello', function()"
+		.. ' vim.g.PM_FIX_HELLO = (vim.g.PM_FIX_HELLO or 0) + 1 end, { force = true })'
 	vim.fn.writefile({
 		'_G.PM_FIX_LOADED = (_G.PM_FIX_LOADED or 0) + 1',
-		"vim.api.nvim_create_user_command('HakoFixtureHello', function() vim.g.PM_FIX_HELLO = (vim.g.PM_FIX_HELLO or 0) + 1 end, { force = true })",
+		hello,
 	}, dir .. '/plugin/fixture.lua')
 	vim.fn.writefile({ 'return { n = 1 }' }, dir .. '/lua/fixturemod.lua')
 	vim.fn.writefile({ '*fixture-plugin*', '', 'hako のテスト用のダミープラグイン。' }, dir .. '/doc/fixture.txt')
@@ -311,7 +307,9 @@ local ensure_git_fixture = function()
 		-- 同じ内容のコミットは nothing to commit で失敗するため、毎回変える
 		vim.fn.writefile({ message .. ' ' .. counter }, origin .. '/file.txt')
 		run({ 'git', '-C', origin, 'add', '.' })
-		run({ 'git', '-C', origin, '-c', 'user.email=hako@test', '-c', 'user.name=hako', '-c', 'commit.gpgsign=false', 'commit', '-m', message })
+		local no_sign = { '-c', 'user.email=hako@test', '-c', 'user.name=hako', '-c', 'commit.gpgsign=false' }
+		local args = vim.list_extend({ 'git', '-C', origin }, no_sign)
+		run(vim.list_extend(args, { 'commit', '-m', message }))
 		return vim.trim(run({ 'git', '-C', origin, 'rev-parse', 'HEAD' }))
 	end
 	run({ 'git', 'init', origin })
@@ -326,9 +324,9 @@ end
 
 --- 子プロセス内でプラグイン dir の HEAD の完全な SHA を取る
 local child_head = function(name)
-	return child.lua_get(
-		([[vim.trim(require('hako.git').run({ 'git', '-C', require('hako.registry').get(%q).dir, 'rev-parse', 'HEAD' }))]]):format(name)
-	)
+	local code = [[vim.trim(require('hako.git').run(
+		{ 'git', '-C', require('hako.registry').get(%q).dir, 'rev-parse', 'HEAD' }))]]
+	return child.lua_get((code):format(name))
 end
 
 T_child['setup'] = MiniTest.new_set()
@@ -371,9 +369,8 @@ T_child['lazy']['HakoReload で未読み込みのプラグインを読み込め�
 end
 
 T_child['lazy']['depends は読み込む前に解決される'] = function()
-	child_setup(
-		'{ { path = _G.fixture, name = "dep-a", lazy = true }, { path = _G.fixture, name = "dep-b", depends = "dep-a", lazy = true } }'
-	)
+	child_setup('{ { path = _G.fixture, name = "dep-a", lazy = true }, '
+		.. '{ path = _G.fixture, name = "dep-b", depends = "dep-a", lazy = true } }')
 	child.cmd('HakoReload dep-b')
 	eq(child.lua_get([[require('hako.registry').get("dep-a").loaded]]), true)
 	eq(child.lua_get([[require('hako.registry').get("dep-b").loaded]]), true)
@@ -381,9 +378,8 @@ end
 
 T_child['lazy']['depends と lazy.source が同じ関係を指しても読める'] = function()
 	-- dein 時代の spec にあった形: vsnip depends fs + fs の lazy.source = vsnip
-	child_setup(
-		'{ { path = _G.fixture, name = "vsnip", lazy = true, depends = "fs" }, { path = _G.fixture, name = "fs", lazy = { source = "vsnip" } } }'
-	)
+	child_setup('{ { path = _G.fixture, name = "vsnip", lazy = true, depends = "fs" }, '
+		.. '{ path = _G.fixture, name = "fs", lazy = { source = "vsnip" } } }')
 	child.cmd('HakoReload vsnip')
 	eq(child.lua_get([[require('hako.registry').get("vsnip").loaded]]), true)
 	eq(child.lua_get([[require('hako.registry').get("fs").loaded]]), true)
@@ -425,9 +421,9 @@ T_child['reload']['spec の conf 変更を spec 再読み込みで取り込む']
 end
 
 T_child['reload']['依存と読み込み済みの被依存も一緒にリロードする'] = function()
-	child_setup(
-		'{ { path = _G.fixture, name = "dep-a", lazy = true, conf = function() _G.A = (_G.A or 0) + 1 end }, { path = _G.fixture, name = "dep-b", lazy = true, depends = "dep-a", conf = function() _G.B = (_G.B or 0) + 1 end } }'
-	)
+	child_setup('{ { path = _G.fixture, name = "dep-a", lazy = true, conf = function() _G.A = (_G.A or 0) + 1 end }, '
+		.. '{ path = _G.fixture, name = "dep-b", lazy = true, depends = "dep-a", '
+		.. 'conf = function() _G.B = (_G.B or 0) + 1 end } }')
 	-- dep-b を読むと依存 dep-a も一緒に読まれる
 	child.cmd('HakoReload dep-b')
 	eq(child.lua_get([[_G.A]]), 1)
@@ -479,16 +475,22 @@ end
 
 --- 子プロセス内で lockfile に記録された SHA を取る (v2/旧形式どちらでも)
 local child_lock_sha = function(name)
-	return child.lua_get(
-		([[((function() local p = require('hako.registry').get(%q); local e = require('hako.lock').entry_for(p, require('hako.lock').read()); return e and e.sha or nil end)())]]):format(name)
-	)
+	local code = [[((function()
+		local p = require('hako.registry').get(%q)
+		local e = require('hako.lock').entry_for(p, require('hako.lock').read())
+		return e and e.sha or nil
+	end)())]]
+	return child.lua_get((code):format(name))
 end
 
 --- 子プロセス内で lockfile に記録された branch を取る
 local child_lock_branch = function(name)
-	return child.lua_get(
-		([[((function() local p = require('hako.registry').get(%q); local e = require('hako.lock').entry_for(p, require('hako.lock').read()); return e and e.branch or nil end)())]]):format(name)
-	)
+	local code = [[((function()
+		local p = require('hako.registry').get(%q)
+		local e = require('hako.lock').entry_for(p, require('hako.lock').read())
+		return e and e.branch or nil
+	end)())]]
+	return child.lua_get((code):format(name))
 end
 
 T_child['lock'] = MiniTest.new_set()
@@ -507,7 +509,8 @@ T_child['lock']['update は最新に進み lockfile も更新する。! では�
 	eq(child_head('gitfix'), sha2)
 	eq(child_lock_sha('gitfix'), sha2)
 	-- bang の代わりに --no-lockfile-update フラグで lockfile を書き換えない
-	child.lua([[local p = require('hako.registry').get('gitfix'); require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { branch = 'main', sha = 'old' } })]])
+	child.lua([[local p = require('hako.registry').get('gitfix')
+require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { branch = 'main', sha = 'old' } })]])
 	child.cmd('HakoUpdate --no-lockfile-update')
 	eq(child_head('gitfix'), sha2)
 	eq(child_lock_sha('gitfix'), 'old')
@@ -524,7 +527,8 @@ T_child['lock']['restore は lockfile のバージョンに戻す'] = function()
 	eq(child_head('gitfix'), sha2)
 	-- lockfile を古いバージョンに戻して restore すると、プラグインも戻る (ロールバック)
 	child.lua(('_G.sha1 = %q'):format(fx.sha1))
-	child.lua([[local p = require('hako.registry').get('gitfix'); require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { branch = 'main', sha = _G.sha1 } })]])
+	child.lua([[local p = require('hako.registry').get('gitfix')
+require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { branch = 'main', sha = _G.sha1 } })]])
 	child.cmd('HakoRestore')
 	eq(child_head('gitfix'), fx.sha1)
 	-- restore 後も detached HEAD にならず、lockfile の branch に載ったまま
@@ -541,7 +545,9 @@ T_child['lock']['lockfile を手で編集して固定/解除できる'] = functi
 	child.cmd('HakoUpdate')
 	local baseline = child_lock_sha('gitfix')
 	-- lockfile から branch を消すと固定になり、restore で detached にできる
-	child.lua([[local p = require('hako.registry').get('gitfix'); local e = require('hako.lock').entry_for(p, require('hako.lock').read()); require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { sha = e.sha } })]])
+	child.lua([[local p = require('hako.registry').get('gitfix')
+local e = require('hako.lock').entry_for(p, require('hako.lock').read())
+require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { sha = e.sha } })]])
 	child.cmd('HakoRestore')
 	eq(child.lua_get([[require('hako.git').head(require('hako.registry').get('gitfix').dir).branch]]), 'HEAD')
 	-- 固定のままでは HakoUpdate は進めない
@@ -549,7 +555,10 @@ T_child['lock']['lockfile を手で編集して固定/解除できる'] = functi
 	eq(child_head('gitfix'), baseline)
 	eq(child_lock_branch('gitfix'), vim.NIL)
 	-- branch を戻せば追跡を再開する
-	child.lua([[local p = require('hako.registry').get('gitfix'); local e = require('hako.lock').entry_for(p, require('hako.lock').read()); e.branch = 'main'; require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = e })]])
+	child.lua([[local p = require('hako.registry').get('gitfix')
+local e = require('hako.lock').entry_for(p, require('hako.lock').read())
+e.branch = 'main'
+require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = e })]])
 	child.cmd('HakoRestore')
 	eq(child.lua_get([[require('hako.git').head(require('hako.registry').get('gitfix').dir).branch]]), 'main')
 	child.cmd('HakoUpdate')
@@ -578,7 +587,9 @@ T_child['lock']['lockfile がバージョンの SSoT (install/update/restore)'] 
 	child.lua(('_G.sha1 = %q'):format(fx.sha1))
 	child.lua([[require('hako.lock').init(_G.lockfile)]])
 	-- lockfile に v1 を記録しておく (origin の HEAD は v2)
-	child.lua([[require('hako.lock').write({ [require('hako.store').url_to_relpath(_G.url)] = { branch = 'main', sha = _G.sha1 } })]])
+	child.lua([[require('hako.lock').write({
+	[require('hako.store').url_to_relpath(_G.url)] = { branch = 'main', sha = _G.sha1 },
+})]])
 	child_setup('{ { url = _G.url, name = "gitfix" } }', 'lockfile = _G.lockfile')
 	-- install は lockfile の SHA で入る
 	eq(child_head('gitfix'), fx.sha1)
@@ -587,7 +598,8 @@ T_child['lock']['lockfile がバージョンの SSoT (install/update/restore)'] 
 	eq(child_head('gitfix'), sha2)
 	eq(child_lock_sha('gitfix'), sha2)
 	-- restore は lockfile 側に揃える (ロールバック)
-	child.lua([[local p = require('hako.registry').get('gitfix'); require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { branch = 'main', sha = _G.sha1 } })]])
+	child.lua([[local p = require('hako.registry').get('gitfix')
+require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { branch = 'main', sha = _G.sha1 } })]])
 	child.cmd('HakoRestore')
 	eq(child_head('gitfix'), fx.sha1)
 	eq(child.lua_get([[require('hako.git').head(require('hako.registry').get('gitfix').dir).branch]]), 'main')
@@ -599,9 +611,12 @@ T_child['lock']['HakoUpdate は branch 無し (固定) のエントリを進め�
 	child.lua(('_G.url = %q'):format('file://' .. fx.origin))
 	child_setup('{ { url = _G.url, name = "gitfix" } }', 'lockfile = _G.lockfile')
 	child.cmd('HakoUpdate')
-	local sha2 = fx.commit('v2')
+	-- origin を進めておく。それでも固定によって進まないことの証明になる
+	fx.commit('v2')
 	-- lockfile から branch を消して固定にする
-	child.lua([[local p = require('hako.registry').get('gitfix'); local e = require('hako.lock').entry_for(p, require('hako.lock').read()); require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { sha = e.sha } })]])
+	child.lua([[local p = require('hako.registry').get('gitfix')
+local e = require('hako.lock').entry_for(p, require('hako.lock').read())
+require('hako.lock').write({ [require('hako.store').url_to_relpath(p.url)] = { sha = e.sha } })]])
 	child.cmd('HakoRestore')
 	eq(child.lua_get([[require('hako.git').head(require('hako.registry').get('gitfix').dir).branch]]), 'HEAD')
 	local frozen = child_head('gitfix')

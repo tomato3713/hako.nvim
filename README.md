@@ -122,9 +122,12 @@ renovate.json に 1 行足すだけ。
 
 ```sh
 make test
+make lint
 ```
 
 mini.test によるテスト。ローカルの git リポジトリ fixture を使うため、ネットワークなしで動く。
+
+Lint は luacheck (`.luacheckrc` 設定)。警告の無視 (`--luacheck: ignore` など) は禁止。出たらその都度直す。CI で test と併せて走る。
 
 ## License
 

@@ -5,7 +5,8 @@ vim.opt.rtp:prepend(vim.fn.getcwd())
 local mini_path = vim.fs.joinpath(vim.fn.getcwd(), 'tests', '.deps', 'mini.nvim')
 if vim.fn.isdirectory(mini_path) == 0 then
 	-- git clone は親ディレクトリも作ってくれる
-	vim.fn.system({ 'git', 'clone', '--filter=blob:none', '--depth', '1', 'https://github.com/nvim-mini/mini.nvim', mini_path })
+	local repo = 'https://github.com/nvim-mini/mini.nvim'
+	vim.fn.system({ 'git', 'clone', '--filter=blob:none', '--depth', '1', repo, mini_path })
 end
 vim.opt.rtp:append(mini_path)
 

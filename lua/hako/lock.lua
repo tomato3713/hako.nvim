@@ -114,7 +114,8 @@ M.renovate_manager = function()
 			table.insert(fields, ('"%s"\\s*:\\s*"(?<%s>%s)"'):format(f.key, f.group, f.pattern))
 		end
 	end
-	local match_string = ('"github\\.com/(?<depName>[^/@]+/[^"]+)"\\s*:\\s*\\{\\s*%s\\s*\\}'):format(table.concat(fields, '\\s*,\\s*'))
+	local field_pattern = table.concat(fields, '\\s*,\\s*')
+	local match_string = ('"github\\.com/(?<depName>[^/@]+/[^"]+)"\\s*:\\s*\\{\\s*%s\\s*\\}'):format(field_pattern)
 	return { file_pattern = file_pattern, match_string = match_string }
 end
 
