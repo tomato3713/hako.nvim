@@ -1,4 +1,3 @@
-local float = require('graph.float')
 local lock = require('hako.lock')
 local registry = require('hako.registry')
 
@@ -158,6 +157,9 @@ end
 M.open = function()
 	local rows = M.rows()
 	local lines = M.render_lines()
+	-- graph.float は起動時のプラグインロード後に rtp に載る。モジュール冒頭で
+	-- require すると hako.setup 中 (ロード前) に失敗するため、ここで読む
+	local float = require('graph.float')
 	-- 行番号 → プラグイン名 (3 行目から一覧)
 	local by_line = {}
 	for i, row in ipairs(rows) do
