@@ -99,8 +99,22 @@ lockfile を手で編集して `:HakoRestore`。
 | `:HakoInstall [names...]` | 未インストールのプラグインを入れる | 新規エントリを追加 |
 | `:HakoUpdate [--no-lockfile-update] [names...]` | 追跡中の branch 先まで進める | 進めた分だけ書き換え |
 | `:HakoRestore [names...]` | lockfile の通りに揃える | 読むだけ |
-| `:HakoGraph [name]` | 依存関係を `A ──→ B` の一覧で表示 | 読むだけ |
+| `:HakoGraph [--view=… --sink=… --file=PATH] [name]` | 依存関係を囲み箱のツリーで表示。`--view=dot/mermaid/jgf` で出力、`--clip` / `--file=PATH` で受け取り先を指定 | 読むだけ |
 | `:HakoClean[!]` | spec に無いプラグインを消す (! で実行) | 読むだけ |
+
+### グラフの出力
+
+依存グラフは JSON Graph Format (JGF) のモデルとして組み立てられ、view (描画) と sink (出力先) の組合せで出力されます。
+
+```vim
+:HakoGraph                                   " サマリ + 囲み箱ツリーを浮動ウィンドウで開く
+:HakoGraph denops.vim                        " denops.vim のクラスタだけ表示
+:HakoGraph --view=mermaid --sink=clip        " README や PR に貼れる Mermaid をコピー
+:HakoGraph --view=dot --file=graph.dot       " graphviz 用の DOT をファイルに保存
+:HakoGraph --view=jgf                        " JGF モデルをそのまま JSON で
+```
+
+view と sink は登録制で、内蔵 (`ascii` / `dot` / `mermaid` / `jgf`、`float` / `clip` / `file`) もユーザー定義も同じ API で登録できます。描画部分 (`lua/graph/`) は hako に依存しない汎用モジュールで、独立 plugin として切り出せる形にしてあります。
 
 ## Renovate 連携
 

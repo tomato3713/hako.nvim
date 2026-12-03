@@ -25,9 +25,56 @@ M.setup = function(hako)
 		hako.reload(o.args)
 	end, { nargs = 1, complete = plugin_names, desc = 'hako: プラグインを読み込み直す (未読み込みなら読み込む)' })
 
+	--- HakoGraph の引数をフラグと focus に分ける
+	--- フラグ: --view=NAME --sink=NAME --file=PATH --clip --float --dot --mermaid --jgf
+	local parse_graph_args = function(fargs)
+		local opts = {}
+		for _, arg in ipairs(fargs) do
+			if arg:find('^%-%-') then
+				local key, value = arg:match('^%-%-([%w-]+)=(.*)$')
+				if arg == '--dot' or arg == '--mermaid' or arg == '--jgf' then
+					-- 内蔵ビューの糖衣構文
+					opts.view = arg:sub(3)
+				elseif key == 'view' or key == 'sink' then
+					opts[key] = value
+				elseif arg == '--clip' or arg == '--float' then
+					opts.sink = arg:sub(3)
+				elseif key == 'file' then
+					opts.sink = 'file'
+					opts.file = value
+				else
+					vim.notify(('hako: 不明なフラグ %s を無視します'):format(arg), vim.log.levels.WARN)
+				end
+			elseif opts.focus then
+				vim.notify(('hako: focus は 1 つだけ指定できます (%s を無視します)'):format(arg), vim.log.levels.WARN)
+			else
+				opts.focus = arg
+			end
+		end
+		return opts
+	end
+
 	vim.api.nvim_create_user_command('HakoGraph', function(o)
-		require('hako.graph').open(o.args ~= '' and o.args or nil)
-	end, { nargs = '?', complete = plugin_names, desc = 'hako: 依存関係のグラフを表示する' })
+		require('hako.graph').open(parse_graph_args(o.fargs))
+	end, {
+		nargs = '*',
+		complete = function(arglead)
+			local graph_cmd = require('hako.graph')
+			if arglead:find('^%-%-view=') then
+				return vim.tbl_map(function(name)
+					return '--view=' .. name
+				end, graph_cmd.view_names())
+			elseif arglead:find('^%-%-sink=') then
+				return vim.tbl_map(function(name)
+					return '--sink=' .. name
+				end, graph_cmd.sink_names())
+			elseif arglead:find('^%-%-') then
+				return { '--view=', '--sink=', '--clip', '--float', '--file=', '--dot', '--mermaid', '--jgf' }
+			end
+			return plugin_names()
+		end,
+		desc = 'hako: 依存関係のグラフを表示する (--view=ascii|dot|mermaid|jgf --sink=float|clip|file --file=PATH)',
+	})
 
 	vim.api.nvim_create_user_command('HakoInstall', function(o)
 		hako.install(o.fargs)

@@ -1,4 +1,4 @@
-local float = require('hako.float')
+local float = require('graph.float')
 local lock = require('hako.lock')
 local registry = require('hako.registry')
 

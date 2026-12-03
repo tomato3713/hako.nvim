@@ -1,11 +1,11 @@
-local M = {}
-
---- スクラッチバッファを中央の浮動ウィンドウで開く。q で閉じる。
---- on_cr があれば <CR> でカーソル行番号 (1 始まり) とともに呼ぶ
+-- スクラッチバッファを中央の浮動ウィンドウで開く。q で閉じる。
+-- on_cr があれば <CR> でカーソル行番号 (1 始まり) とともに呼ぶ
 ---@param lines string[]
 ---@param title string
 ---@param opts? { on_cr?: fun(lnum: integer) }
 ---@return integer buf
+local M = {}
+
 M.open = function(lines, title, opts)
 	opts = opts or {}
 	local buf = vim.api.nvim_create_buf(false, true)
