@@ -6,8 +6,6 @@ local store = require('hako.store')
 local git = require('hako.git')
 local registry = require('hako.registry')
 local lock = require('hako.lock')
-local graphlib = require('graph')
-local layout = require('graph.layout')
 
 local eq = MiniTest.expect.equality
 
@@ -345,82 +343,6 @@ T['model']['状態は metadata.state に入る (壊れた spec は error)'] = fu
 	registry.get('bad').broken = true
 	local model = graph.model()
 	eq(model.nodes[1].metadata.state, 'error')
-end
-
--- ---- graph モジュール (view / sink の登録 API と各ビュー) のテスト ----
-T['view'] = MiniTest.new_set()
-
-T['view']['view は登録して使える'] = function()
-	graphlib.register_view('test-only', function()
-		return { 'hello' }
-	end)
-	eq(vim.list_contains(graphlib.views(), 'test-only'), true)
-	eq(graphlib.apply('test-only', {})[1], 'hello')
-end
-
-T['view']['未知の view は一覧付きのエラーになる'] = function()
-	local ok, err = pcall(graphlib.apply, 'nope', {})
-	eq(ok, false)
-	eq(tostring(err):find('ascii', 1, true) ~= nil, true)
-end
-
-T['view']['ascii は state の無いノードをマーク無しで描く'] = function()
-	local jgf = { nodes = { { id = 'solo' } }, edges = {} }
-	local lines = graphlib.apply('ascii', jgf)
-	local joined = table.concat(lines, '\n')
-	eq(joined:find('│ solo', 1, true) ~= nil, true)
-	eq(joined:find('●', 1, true) == nil, true)
-end
-
-T['view']['dot は依存が上に来て lazy-source を破線にする'] = function()
-	local jgf = {
-		label = 'test',
-		nodes = { { id = 'fs' }, { id = 'vsnip', metadata = { state = 'lazy' } } },
-		edges = { { source = 'vsnip', target = 'fs', relation = 'lazy-source' } },
-	}
-	local lines = graphlib.apply('dot', jgf)
-	local joined = table.concat(lines, '\n')
-	eq(joined:find('digraph "test"', 1, true) ~= nil, true)
-	eq(joined:find('rankdir = "BT"', 1, true) ~= nil, true)
-	eq(joined:find('"vsnip" -> "fs" [style = "dashed"]', 1, true) ~= nil, true)
-	eq(joined:find('fillcolor = "#f5f5f5"', 1, true) ~= nil, true)
-end
-
-T['view']['mermaid は id をサニタイズして lazy-source を破線にする'] = function()
-	local jgf = {
-		nodes = { { id = 'a.b', metadata = { state = 'loaded' } }, { id = 'c-d' } },
-		edges = { { source = 'a.b', target = 'c-d', relation = 'depends' } },
-	}
-	local lines = graphlib.apply('mermaid', jgf)
-	local joined = table.concat(lines, '\n')
-	eq(joined:find('flowchart BT', 1, true) ~= nil, true)
-	eq(joined:find('a_b["a.b"]:::loaded', 1, true) ~= nil, true)
-	eq(joined:find('a_b --> c_d', 1, true) ~= nil, true)
-	eq(joined:find('classDef loaded', 1, true) ~= nil, true)
-end
-
-T['view']['jgf は JSON に round-trip できる'] = function()
-	local jgf = { nodes = { { id = 'x', metadata = { state = 'lazy' } } }, edges = {} }
-	local lines = graphlib.apply('jgf', jgf)
-	local decoded = vim.json.decode(lines[1])
-	eq(decoded.nodes[1].id, 'x')
-	eq(decoded.nodes[1].metadata.state, 'lazy')
-end
-
-T['view']['layout は循環とクラスタを検出する'] = function()
-	local cyclic = {
-		nodes = { { id = 'a' }, { id = 'b' } },
-		edges = { { source = 'a', target = 'b' }, { source = 'b', target = 'a' } },
-	}
-	eq(layout.has_cycle(layout.index(cyclic)), true)
-	-- c → b のみ。クラスタは双向きに辿るので b を含むが、無関係な a は含まない
-	local chain = { nodes = { { id = 'a' }, { id = 'b' }, { id = 'c' } }, edges = { { source = 'c', target = 'b' } } }
-	local index = layout.index(chain)
-	eq(layout.has_cycle(index), false)
-	local members = layout.cluster(index, 'c')
-	eq(members.c, true)
-	eq(members.b, true)
-	eq(members.a, nil)
 end
 
 T['renovate'] = MiniTest.new_set()

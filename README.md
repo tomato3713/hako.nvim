@@ -114,7 +114,7 @@ lockfile を手で編集して `:HakoRestore`。
 :HakoGraph --view=jgf                        " JGF モデルをそのまま JSON で
 ```
 
-view と sink は登録制で、内蔵 (`ascii` / `dot` / `mermaid` / `jgf`、`float` / `clip` / `file`) もユーザー定義も同じ API で登録できます。描画部分 (`lua/graph/`) は hako に依存しない汎用モジュールで、独立 plugin として切り出せる形にしてあります。
+view と sink は登録制で、内蔵 (`ascii` / `dot` / `mermaid` / `jgf`、`float` / `clip` / `file`) もユーザー定義も同じ API で登録できます。描画部分は [graph.nvim](https://github.com/tomato3713/graph.nvim) (hako に依存しない汎用の JGF レンダラー) が担当し、hako は registry を JGF モデルに変換して渡します。
 
 ## Renovate 連携
 
