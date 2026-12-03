@@ -332,12 +332,13 @@ M.lines = function(focus)
 	end
 
 	-- 各 root のツリーを独立に描き、端末の幅に合わせて横に棚詰めする。
-	-- 縦に積むと 1 画面に収まらず、全体を把握するのにスクロールが要る
+	-- 縦に積むと 1 画面に収まらず、全体を把握するのにスクロールが要る。
+	-- float が幅を columns × 0.9 に制限するので、折り返しもその幅に合わせる
 	local trees = {}
 	for _, root in ipairs(roots) do
 		table.insert(trees, render_tree_canvas(root, kids_in))
 	end
-	local canvas = pack_forest(trees, math.max(40, vim.o.columns - 8))
+	local canvas = pack_forest(trees, math.max(40, math.floor(vim.o.columns * 0.9) - 6))
 
 	-- キャンバス → 行
 	for r = 1, canvas.rows do
