@@ -206,6 +206,25 @@ T['graph']['循環の輪も描かれる'] = function()
 	eq(joined:find('○ loop-b', 1, true) ~= nil, true)
 end
 
+T['graph']['focus の循環の輪は箱が重複しない'] = function()
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/loop-a', name = 'loop-a', depends = 'loop-b' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/loop-b', name = 'loop-b', depends = 'loop-a' }))
+	local lines = graph.lines('loop-a')
+	local joined = table.concat(lines, '\n')
+	eq(joined:find('○ loop-a', 1, true) ~= nil, true)
+	eq(joined:find('○ loop-b', 1, true) ~= nil, true)
+	-- 輪は 1 回りだけ描く (root 代わりの 1 人から ↪ 参照で閉じる)
+	for _, name in ipairs({ 'loop-a', 'loop-b' }) do
+		local n = 0
+		for _, l in ipairs(lines) do
+			if l:find('○ ' .. name, 1, true) then
+				n = n + 1
+			end
+		end
+		eq(n, 1)
+	end
+end
+
 T['graph']['依存の無いプラグインも描かれる'] = function()
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/solo', name = 'solo' }))
 	local joined = table.concat(graph.lines(), '\n')

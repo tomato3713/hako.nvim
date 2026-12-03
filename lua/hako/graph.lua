@@ -252,11 +252,11 @@ M.lines = function(focus)
 		end
 		table.sort(roots)
 		if #roots == 0 then
-			-- 全員が互いに依存する循環の輪: 誰かを root 代わりにして描く
-			for name in pairs(members) do
-				table.insert(roots, name)
-			end
-			table.sort(roots)
+			-- 全員が互いに依存する循環の輪。メンバは focus から辿れるので連結、
+			-- 誰か 1 人を root 代わりに描けば輪の残りは ↪ 参照で閉じる
+			local names = vim.tbl_keys(members)
+			table.sort(names)
+			roots[1] = names[1]
 		end
 		render_forest(roots, kids_in)
 	else
@@ -308,6 +308,10 @@ end
 --- 依存関係のグラフを浮動ウィンドウで開く
 ---@param focus? string
 M.open = function(focus)
+	if focus and not registry.get(focus) then
+		vim.notify(('hako: プラグイン %s は登録されていません'):format(focus), vim.log.levels.WARN)
+		focus = nil
+	end
 	float.open(M.lines(focus), ' hako graph ')
 end
 
