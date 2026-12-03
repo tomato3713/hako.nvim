@@ -110,7 +110,7 @@ local render_tree
 render_tree = function(canvas, name, x, y, ctx, kids_of)
 	if ctx.drawn[name] then
 		-- 既出: 参照のみ (展開しない)
-		local ref = '↪ ' .. name .. ' (↑で描画済み)'
+		local ref = '↪ ' .. name
 		for i = 1, vim.fn.strchars(ref) do
 			cput(canvas, y, x + i - 1, vim.fn.strcharpart(ref, i - 1, 1))
 		end
@@ -152,7 +152,7 @@ render_tree = function(canvas, name, x, y, ctx, kids_of)
 		local branch = (i == #kids) and '└' or '├'
 		if ctx.drawn[kid] then
 			-- 既出: 参照行
-			local ref = branch .. '──↪ ' .. kid .. ' (↑で描画済み)'
+			local ref = branch .. '──↪ ' .. kid
 			for j = 1, vim.fn.strchars(ref) do
 				cput(canvas, a_row, x + j, vim.fn.strcharpart(ref, j - 1, 1))
 			end
@@ -206,50 +206,76 @@ end
 --- 1 本のツリーを独立したキャンバスに描く (後で棚詰めして合成する)
 ---@param name string
 ---@param kids_in fun(name: string): string[]
----@return { name: string, canvas: table, w: integer, h: integer }
+---@return { name: string, canvas: table, disp_w: integer, h: integer }
 local render_tree_canvas = function(name, kids_in)
 	local canvas = new_canvas()
 	render_tree(canvas, name, 0, 1, { drawn = {} }, kids_in)
-	return { name = name, canvas = canvas, w = canvas.cols, h = canvas.rows }
+	-- 幅は表示幅で測る。CJK が混ざると文字数と表示幅がずれ、折り返し判定が狂う
+	local disp_w = 0
+	for y = 1, canvas.rows do
+		local row = canvas.cells[y]
+		if row then
+			local chars = {}
+			for x = 0, canvas.cols - 1 do
+				chars[#chars + 1] = row[x] or ' '
+			end
+			disp_w = math.max(disp_w, vim.fn.strdisplaywidth(table.concat(chars)))
+		end
+	end
+	return { name = name, canvas = canvas, disp_w = disp_w, h = canvas.rows }
 end
 
 --- ツリーたちを棚 (同じ高さ帯の横並び) に詰めて 1 枚のキャンバスに合成する。
---- 縦に積むと 1 画面に収まらず把握のためにスクロールが要るので、
---- 高い木から順に置いて幅 max_w を超えたら次の棚へ折り返す
----@param trees { name: string, canvas: table, w: integer, h: integer }[]
+--- 縦に積むと 1 画面に収まらず把握のためにスクロールが要るので、棚数を減らす:
+--- 高い木から順に「入る棚のうち最初の棚」へ置き (FFD)、高い木の棚の余った幅に
+--- 低い木を詰める。それでも幅 max_w を超えるなら新しい棚を起こす
+---@param trees { name: string, canvas: table, disp_w: integer, h: integer }[]
 ---@param max_w integer
 ---@return table
 local pack_forest = function(trees, max_w)
-	-- 高い木から並べることで、棚の高さをムダなく使う
 	table.sort(trees, function(a, b)
 		if a.h ~= b.h then
 			return a.h > b.h
 		end
 		return a.name < b.name
 	end)
-	local canvas = new_canvas()
-	local shelf_y = 0 -- 直前の棚までの高さの合計
-	local shelf_x = 0
-	local shelf_h = 0
+	local shelves = {}
 	for _, t in ipairs(trees) do
-		if shelf_x > 0 and shelf_x + t.w > max_w then
-			shelf_y = shelf_y + shelf_h + 1
-			shelf_x = 0
-			shelf_h = 0
+		local placed = false
+		for _, s in ipairs(shelves) do
+			local gap = s.disp > 0 and 2 or 0
+			if s.disp + gap + t.disp_w <= max_w then
+				table.insert(s.items, t)
+				s.disp = s.disp + gap + t.disp_w
+				s.h = math.max(s.h, t.h)
+				placed = true
+				break
+			end
 		end
-		for y = 1, t.canvas.rows do
-			local row = t.canvas.cells[y]
-			if row then
-				for x = 0, t.canvas.cols - 1 do
-					local ch = row[x]
-					if ch then
-						cput(canvas, shelf_y + y, shelf_x + x, ch)
+		if not placed then
+			table.insert(shelves, { items = { t }, disp = t.disp_w, h = t.h })
+		end
+	end
+	local canvas = new_canvas()
+	local y = 0
+	for _, s in ipairs(shelves) do
+		local x = 0
+		for _, t in ipairs(s.items) do
+			for yy = 1, t.canvas.rows do
+				local row = t.canvas.cells[yy]
+				if row then
+					for xx = 0, t.canvas.cols - 1 do
+						local ch = row[xx]
+						if ch then
+							cput(canvas, y + yy, x + xx, ch)
+						end
 					end
 				end
 			end
+			-- 次の木の開始は表示幅基準 (文字数 ≤ 表示幅なので必ず右に空く)
+			x = x + t.disp_w + 2
 		end
-		shelf_x = shelf_x + t.w + 2
-		shelf_h = math.max(shelf_h, t.h)
+		y = y + s.h + 1 -- 棚間の空行
 	end
 	return canvas
 end
