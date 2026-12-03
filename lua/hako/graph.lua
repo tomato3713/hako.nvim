@@ -147,14 +147,16 @@ render_tree = function(canvas, name, x, y, ctx, kids_of)
 	cput(canvas, y + 2, rail_x, '┬')
 
 	local block_bottom = y + 2
+	local last_a_row = nil
 	for i, kid in ipairs(kids) do
 		local a_row = block_bottom + 2 -- 分岐行 (├─▼ / └─▼)
+		last_a_row = a_row
 		local branch = (i == #kids) and '└' or '├'
 		if ctx.drawn[kid] then
-			-- 既出: 参照行
+			-- 既出: 参照行 (分岐文字は通常の子と同じ位置に置く)
 			local ref = branch .. '──↪ ' .. kid
 			for j = 1, vim.fn.strchars(ref) do
-				cput(canvas, a_row, x + j, vim.fn.strcharpart(ref, j - 1, 1))
+				cput(canvas, a_row, rail_x + j - 1, vim.fn.strcharpart(ref, j - 1, 1))
 			end
 			block_bottom = a_row
 		else
@@ -174,6 +176,11 @@ render_tree = function(canvas, name, x, y, ctx, kids_of)
 			local h = render_tree(canvas, kid, kid_x, a_row + 1, ctx, kids_of)
 			block_bottom = a_row + h
 		end
+	end
+	-- ┬ から最後の分岐行まで縦のレールを通す。空きセルだけ塗るので
+	-- 分岐文字や参照行の横線を壊さない
+	for r = y + 3, last_a_row do
+		cdraw(canvas, r, rail_x, '│')
 	end
 	return block_bottom - y + 1
 end

@@ -188,7 +188,33 @@ T['graph']['依存の矢印が使う側の箱の真上に向く'] = function()
 	eq(box_i > 0, true)
 	-- lib1 の箱の下: 出口 ┬ → レール │ → 矢頭 ▼ (app の箱の真上)
 	eq(lines[box_i + 1]:find('┬', 1, true) ~= nil, true)
+	eq(lines[box_i + 2]:find('│', 1, true) ~= nil, true)
 	eq(lines[box_i + 3]:find('▼', 1, true) ~= nil, true)
+end
+
+T['graph']['┬ から子の分岐行まで縦のレールが繋がる'] = function()
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/app', name = 'app', depends = 'lib1' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/other', name = 'other', depends = 'lib1' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/lib1', name = 'lib1' }))
+	local lines = graph.lines()
+	local box_i = 0
+	for i, l in ipairs(lines) do
+		if l:find('○ lib1', 1, true) then
+			box_i = i
+		end
+	end
+	eq(box_i > 0, true)
+	-- レールの列 (lib1 の箱の左辺から 3 文字右) は ┬ の下で途切れない
+	local rail = function(offset)
+		return vim.fn.strcharpart(lines[box_i + offset], 3, 1)
+	end
+	eq(rail(1), '┬')
+	eq(rail(2), '│')
+	eq(rail(3), '├')
+	-- 1 つ目の子 (app) のサブツリーの横もレールが続く
+	eq(rail(5), '│')
+	eq(rail(7), '│')
+	eq(rail(8), '└')
 end
 
 T['graph']['循環はサマリに表示される'] = function()
