@@ -24,6 +24,44 @@ hako-lock.json        バージョンの SSoT (git で共有)
 - lockfile を書くコマンドは 2 つだけ: `:HakoUpdate`(前進)と `:HakoInstall`(新規登録)
 - 固定・ロールバック・追跡再開は lockfile を手で編集して `:HakoRestore`
 
+## インストール
+
+Neovim 0.10 以降。依存は git のみ。
+
+### ブートストラップで入れる (推奨)
+
+init.lua に次の 1 ブロックを足す。初回起動時に hako.nvim 自身を `stdpath('data')/hako/` に
+クローンする。以降は hako 自身も spec (`lua/spec/hako.lua`) と lockfile で管理できる。
+
+```lua
+-- init.lua
+local hako_dir = vim.fs.joinpath(vim.fn.stdpath('data'), 'hako', 'github.com', 'tomato3713', 'hako.nvim')
+if not vim.uv.fs_stat(hako_dir) then
+	vim.fn.mkdir(vim.fs.dirname(hako_dir), 'p')
+	local res = vim.system({ 'git', 'clone', '--filter=blob:none', 'https://github.com/tomato3713/hako.nvim', hako_dir }):wait()
+	if res.code ~= 0 then
+		vim.notify(('hako.nvim のブートストラップに失敗: %s'):format(res.stderr or ''), vim.log.levels.ERROR)
+	end
+end
+vim.opt.rtp:prepend(hako_dir)
+require('hako').setup()
+```
+
+### お好みのプラグインマネージャーで入れる
+
+```lua
+-- lazy.nvim の例。マネージャー自身は起動時に必要なので lazy にしない
+{
+	'https://github.com/tomato3713/hako.nvim',
+	lazy = false,
+},
+```
+
+この場合も、他のプラグインと同じく spec に書けば hako 自身の更新・ヘルプ管理を hako に任せられる。
+
+なお `:HakoGraph` は描画モジュールとして [graph.nvim](https://github.com/tomato3713/graph.nvim) を使う。
+必要なら同じように入れる (なくてもインストールや更新は動く)。
+
 ## 使い方
 
 ### セットアップ
@@ -50,7 +88,18 @@ return {
 }
 ```
 
-初回起動でクローンと lockfile の作成が済む。詳細は `:h hako`。
+初回起動でクローンと lockfile の作成が済む。
+
+`setup()` のオプションはすべて任意:
+
+| オプション | 説明 | 既定 |
+|---|---|---|
+| `base` | プラグインの保存先ディレクトリ | `stdpath('data')/hako` |
+| `lockfile` | lockfile のパス | `stdpath('config')/hako-lock.json` |
+| `spec` | 読み込む spec モジュール名のリスト | `lua/spec/*.lua` を rtp から収集 |
+| `plugins` | spec ファイルの代わりに直接渡す定義のリスト | なし |
+
+詳細は `:h hako`。
 
 ### 日々の更新
 
