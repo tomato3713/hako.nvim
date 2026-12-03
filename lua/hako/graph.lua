@@ -203,6 +203,57 @@ local cluster_of = function(focus)
 	return members
 end
 
+--- 1 本のツリーを独立したキャンバスに描く (後で棚詰めして合成する)
+---@param name string
+---@param kids_in fun(name: string): string[]
+---@return { name: string, canvas: table, w: integer, h: integer }
+local render_tree_canvas = function(name, kids_in)
+	local canvas = new_canvas()
+	render_tree(canvas, name, 0, 1, { drawn = {} }, kids_in)
+	return { name = name, canvas = canvas, w = canvas.cols, h = canvas.rows }
+end
+
+--- ツリーたちを棚 (同じ高さ帯の横並び) に詰めて 1 枚のキャンバスに合成する。
+--- 縦に積むと 1 画面に収まらず把握のためにスクロールが要るので、
+--- 高い木から順に置いて幅 max_w を超えたら次の棚へ折り返す
+---@param trees { name: string, canvas: table, w: integer, h: integer }[]
+---@param max_w integer
+---@return table
+local pack_forest = function(trees, max_w)
+	-- 高い木から並べることで、棚の高さをムダなく使う
+	table.sort(trees, function(a, b)
+		if a.h ~= b.h then
+			return a.h > b.h
+		end
+		return a.name < b.name
+	end)
+	local canvas = new_canvas()
+	local shelf_y = 0 -- 直前の棚までの高さの合計
+	local shelf_x = 0
+	local shelf_h = 0
+	for _, t in ipairs(trees) do
+		if shelf_x > 0 and shelf_x + t.w > max_w then
+			shelf_y = shelf_y + shelf_h + 1
+			shelf_x = 0
+			shelf_h = 0
+		end
+		for y = 1, t.canvas.rows do
+			local row = t.canvas.cells[y]
+			if row then
+				for x = 0, t.canvas.cols - 1 do
+					local ch = row[x]
+					if ch then
+						cput(canvas, shelf_y + y, shelf_x + x, ch)
+					end
+				end
+			end
+		end
+		shelf_x = shelf_x + t.w + 2
+		shelf_h = math.max(shelf_h, t.h)
+	end
+	return canvas
+end
+
 --- 依存関係のグラフを行の配列で返す。focus を渡すとそのクラスタだけ描く
 ---@param focus? string
 ---@return string[]
@@ -214,21 +265,11 @@ M.lines = function(focus)
 	local summary = (' hako: %d plugins / %d edges / 循環: %s'):format(#registry.list, edges, has_cycle() and 'あり' or 'なし')
 	local lines = { summary, '' }
 
-	local canvas = new_canvas()
-	local y_off = #lines + 1
-
-	-- root の森を描く (root = 依存される側。子 = 使う側)
-	local render_forest = function(roots, kids_in)
-		local y = y_off
-		for _, root in ipairs(roots) do
-			local h = render_tree(canvas, root, 0, y, { drawn = {} }, kids_in)
-			y = y + h + 1
-		end
-	end
-
+	local kids_in = dependents_of
+	local roots = {}
 	if focus then
 		local members = cluster_of(focus)
-		local kids_in = function(name)
+		kids_in = function(name)
 			local names = {}
 			for _, u in ipairs(dependents_of(name)) do
 				if members[u] then
@@ -237,7 +278,6 @@ M.lines = function(focus)
 			end
 			return names
 		end
-		local roots = {}
 		for name in pairs(members) do
 			local has_dep = false
 			for _, d in ipairs(outgoing_of(name)) do
@@ -258,10 +298,8 @@ M.lines = function(focus)
 			table.sort(names)
 			roots[1] = names[1]
 		end
-		render_forest(roots, kids_in)
 	else
 		-- 読み込みフローの森: 依存を持たない base を root に、使う側を下にぶら下げる
-		local roots = {}
 		for _, p in ipairs(registry.list) do
 			if #outgoing_of(p.name) == 0 then
 				table.insert(roots, p.name)
@@ -291,8 +329,15 @@ M.lines = function(focus)
 				table.insert(roots, p.name)
 			end
 		end
-		render_forest(roots, dependents_of)
 	end
+
+	-- 各 root のツリーを独立に描き、端末の幅に合わせて横に棚詰めする。
+	-- 縦に積むと 1 画面に収まらず、全体を把握するのにスクロールが要る
+	local trees = {}
+	for _, root in ipairs(roots) do
+		table.insert(trees, render_tree_canvas(root, kids_in))
+	end
+	local canvas = pack_forest(trees, math.max(40, vim.o.columns - 8))
 
 	-- キャンバス → 行
 	for r = 1, canvas.rows do

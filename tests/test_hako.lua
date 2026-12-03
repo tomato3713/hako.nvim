@@ -225,6 +225,24 @@ T['graph']['focus の循環の輪は箱が重複しない'] = function()
 	end
 end
 
+T['graph']['木は横に並べて高さを抑える'] = function()
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/solo-a', name = 'solo-a' }))
+	registry.add(spec_mod.normalize({ url = 'https://github.com/a/solo-b', name = 'solo-b' }))
+	local lines = graph.lines()
+	local ya, yb
+	for i, l in ipairs(lines) do
+		if l:find('○ solo-a', 1, true) then
+			ya = i
+		end
+		if l:find('○ solo-b', 1, true) then
+			yb = i
+		end
+	end
+	eq(ya ~= nil and yb ~= nil, true)
+	-- 独立した 2 つのツリーは同じ棚 (行帯) に並ぶ
+	eq(math.abs(ya - yb) <= 1, true)
+end
+
 T['graph']['依存の無いプラグインも描かれる'] = function()
 	registry.add(spec_mod.normalize({ url = 'https://github.com/a/solo', name = 'solo' }))
 	local joined = table.concat(graph.lines(), '\n')
